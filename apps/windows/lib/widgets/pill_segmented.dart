@@ -27,9 +27,7 @@ class PillSegmented<T> extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.inkLift.withValues(alpha: 0.9),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: AppTheme.paper.withValues(alpha: 0.08),
-        ),
+        border: Border.all(color: AppTheme.paper.withValues(alpha: 0.08)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(3),
@@ -99,11 +97,7 @@ class _PillSegmentButton extends StatelessWidget {
               height: 1.15,
               color: selected ? AppTheme.ink : AppTheme.paperMuted,
             ),
-            child: Text(
-              label,
-              maxLines: 1,
-              softWrap: false,
-            ),
+            child: Text(label, maxLines: 1, softWrap: false),
           ),
         ),
       ),

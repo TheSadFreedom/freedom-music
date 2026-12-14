@@ -1,17 +1,19 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../models/track.dart';
+import '../new_releases/watchlist_store.dart';
 import '../services/library_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/cover_image.dart';
+import '../widgets/pill_segmented.dart';
 import '../widgets/screen_title.dart';
 import '../widgets/verified_badge.dart';
 import 'artist_detail_screen.dart';
+
+enum _PeopleMode { artists, producers }
 
 enum _ArtistSort { plays, tracks, name }
 
@@ -51,25 +53,18 @@ class _ArtistRow {
     required this.tracks,
     required this.playCount,
     required this.rank,
+    required this.trackCount,
+    required this.allVerified,
+    required this.coverPath,
   });
 
   final String name;
   final List<Track> tracks;
   final int playCount;
   final int rank;
-
-  int get trackCount => tracks.length;
-
-  bool get allVerified =>
-      tracks.isNotEmpty && tracks.every((t) => t.verified);
-
-  String? coverFromTracks() {
-    for (final t in tracks) {
-      final p = t.coverPath;
-      if (p != null && File(p).existsSync()) return p;
-    }
-    return null;
-  }
+  final int trackCount;
+  final bool allVerified;
+  final String? coverPath;
 }
 
 class ArtistsScreen extends StatefulWidget {
@@ -86,16 +81,45 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
   final _number = NumberFormat('#,###', 'ru');
   final _searchController = TextEditingController();
   String _query = '';
+  _PeopleMode _mode = _PeopleMode.artists;
   _ArtistSort _sort = _ArtistSort.plays;
+  Set<String> _trackedNames = {};
+
+  List<_ArtistRow> _rows = const [];
+  int? _rowsCacheKey;
+
+  bool get _isProducers => _mode == _PeopleMode.producers;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadPlayCounts());
+    WatchlistStore.revision.addListener(_loadTrackedNames);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadPlayCounts();
+      _loadTrackedNames();
+    });
+  }
+
+  Future<void> _loadTrackedNames() async {
+    try {
+      final paths = context.read<LibraryService>().paths;
+      final list = await WatchlistStore.inDataDir(paths.dataDir).load();
+      if (!mounted) return;
+      setState(() {
+        _trackedNames = {
+          for (final a in list)
+            if (a.tracked) WatchlistStore.normalizeName(a.name),
+        };
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _trackedNames = {});
+    }
   }
 
   @override
   void dispose() {
+    WatchlistStore.revision.removeListener(_loadTrackedNames);
     _searchController.dispose();
     super.dispose();
   }
@@ -110,63 +134,90 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
       _playCounts = counts;
       _loadingCounts = false;
       _refreshing = false;
+      _rowsCacheKey = null;
     });
   }
 
-  List<_ArtistRow> _sortedRows(
-    Map<String, List<Track>> artists,
-    LibraryService library,
-  ) {
-    final rows = artists.entries.map((e) {
-      final plays = e.value.fold<int>(
-        0,
-        (sum, t) => sum + (_playCounts[t.trackKey] ?? 0),
-      );
-      return _ArtistRow(
-        name: e.key,
-        tracks: e.value,
-        playCount: plays,
-        rank: 0,
-      );
-    }).toList();
+  static String? _coverFromTracks(List<Track> tracks) {
+    for (final t in tracks) {
+      final path = t.coverPath;
+      if (path != null && path.isNotEmpty) return path;
+    }
+    return null;
+  }
 
-    final byPlays = List<_ArtistRow>.from(rows)
-      ..sort((a, b) {
-        final byPlay = b.playCount.compareTo(a.playCount);
-        if (byPlay != 0) return byPlay;
-        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-      });
-    final rankByName = <String, int>{
-      for (var i = 0; i < byPlays.length; i++) byPlays[i].name: i + 1,
-    };
-
-    var ranked = rows
-        .map(
-          (r) => _ArtistRow(
-            name: r.name,
-            tracks: r.tracks,
-            playCount: r.playCount,
-            rank: rankByName[r.name] ?? 0,
-          ),
-        )
-        .toList();
+  List<_ArtistRow> _ensureRows(LibraryService library) {
+    final source = _isProducers
+        ? library.tracksByProducer()
+        : library.tracksByArtistForTab();
+    final key = Object.hash(
+      _mode,
+      identityHashCode(source),
+      identityHashCode(_playCounts),
+      library.playStatsEpoch,
+      _query,
+      _sort,
+      _loadingCounts,
+    );
+    if (_rowsCacheKey == key) return _rows;
 
     final q = _query.trim();
-    if (q.isNotEmpty) {
-      ranked = ranked
-          .where((r) => library.artistCardMatchesQuery(r.name, q))
-          .toList();
-    } else {
-      // Hide guests who only appear on other artists' releases (cached set).
-      ranked = ranked
-          .where((r) => library.artistCardHasOwnReleases(r.name))
-          .toList();
+    final filtered = <MapEntry<String, List<Track>>>[];
+    for (final e in source.entries) {
+      if (_isProducers) {
+        if (q.isNotEmpty && !library.producerCardMatchesQuery(e.key, q)) {
+          continue;
+        }
+      } else if (q.isNotEmpty) {
+        if (!library.artistCardMatchesQuery(e.key, q)) continue;
+      } else if (!library.artistCardHasOwnReleases(e.key)) {
+        continue;
+      }
+      filtered.add(e);
     }
+
+    final rows = <_ArtistRow>[
+      for (final e in filtered)
+        _ArtistRow(
+          name: e.key,
+          tracks: e.value,
+          playCount: e.value.fold<int>(
+            0,
+            (sum, t) => sum + (_playCounts[t.trackKey] ?? 0),
+          ),
+          rank: 0,
+          trackCount: e.value.length,
+          allVerified: e.value.isNotEmpty && e.value.every((t) => t.verified),
+          coverPath: _coverFromTracks(e.value),
+        ),
+    ];
 
     int byName(_ArtistRow a, _ArtistRow b) =>
         a.name.toLowerCase().compareTo(b.name.toLowerCase());
 
-    ranked.sort((a, b) {
+    rows.sort((a, b) {
+      final byPlay = b.playCount.compareTo(a.playCount);
+      if (byPlay != 0) return byPlay;
+      return byName(a, b);
+    });
+    final rankByName = <String, int>{
+      for (var i = 0; i < rows.length; i++) rows[i].name: i + 1,
+    };
+
+    for (var i = 0; i < rows.length; i++) {
+      final r = rows[i];
+      rows[i] = _ArtistRow(
+        name: r.name,
+        tracks: r.tracks,
+        playCount: r.playCount,
+        rank: rankByName[r.name] ?? 0,
+        trackCount: r.trackCount,
+        allVerified: r.allVerified,
+        coverPath: r.coverPath,
+      );
+    }
+
+    rows.sort((a, b) {
       switch (_sort) {
         case _ArtistSort.plays:
           final byPlay = b.playCount.compareTo(a.playCount);
@@ -180,7 +231,10 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
           return byName(a, b);
       }
     });
-    return ranked;
+
+    _rows = rows;
+    _rowsCacheKey = key;
+    return _rows;
   }
 
   Future<void> _openArtist(_ArtistRow row) async {
@@ -192,10 +246,22 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
           playCount: row.playCount,
           chartRank: row.rank,
           trackPlayCounts: _playCounts,
+          byProducer: _isProducers,
         ),
       ),
     );
-    await _loadPlayCounts();
+    await Future.wait([
+      _loadPlayCounts(),
+      if (!_isProducers) _loadTrackedNames(),
+    ]);
+  }
+
+  void _setMode(_PeopleMode mode) {
+    if (_mode == mode) return;
+    setState(() {
+      _mode = mode;
+      _rowsCacheKey = null;
+    });
   }
 
   static const _cardWidth = 336.0;
@@ -204,7 +270,6 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
   @override
   Widget build(BuildContext context) {
     final library = context.watch<LibraryService>();
-    final artists = library.tracksByArtistForTab();
 
     if (library.isEmpty) {
       return const Center(
@@ -212,23 +277,43 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
       );
     }
 
-    final rows = _sortedRows(artists, library);
+    final rows = _loadingCounts ? const <_ArtistRow>[] : _ensureRows(library);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ScreenTitle(
-          title: 'Артисты',
-          trailing: IconButton(
-            onPressed: _refreshing ? null : _loadPlayCounts,
-            visualDensity: VisualDensity.compact,
-            icon: _refreshing
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.refresh_rounded, color: AppTheme.paper),
+          title: _isProducers ? 'Продюсеры' : 'Артисты',
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PillSegmented<_PeopleMode>(
+                selected: _mode,
+                onChanged: _setMode,
+                segments: const [
+                  PillSegment(
+                    value: _PeopleMode.artists,
+                    label: 'Артисты',
+                  ),
+                  PillSegment(
+                    value: _PeopleMode.producers,
+                    label: 'Продюсеры',
+                  ),
+                ],
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                onPressed: _refreshing ? null : _loadPlayCounts,
+                visualDensity: VisualDensity.compact,
+                icon: _refreshing
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded, color: AppTheme.paper),
+              ),
+            ],
           ),
         ),
         Padding(
@@ -239,15 +324,24 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
               final search = _SearchField(
                 controller: _searchController,
                 query: _query,
-                onChanged: (v) => setState(() => _query = v),
+                onChanged: (v) => setState(() {
+                  _query = v;
+                  _rowsCacheKey = null;
+                }),
                 onClear: () {
                   _searchController.clear();
-                  setState(() => _query = '');
+                  setState(() {
+                    _query = '';
+                    _rowsCacheKey = null;
+                  });
                 },
               );
               final sort = _ArtistSortSwitcher(
                 selected: _sort,
-                onChanged: (value) => setState(() => _sort = value),
+                onChanged: (value) => setState(() {
+                  _sort = value;
+                  _rowsCacheKey = null;
+                }),
               );
 
               if (wide) {
@@ -274,48 +368,49 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
           child: _loadingCounts
               ? const Center(child: CircularProgressIndicator())
               : rows.isEmpty
-                  ? Center(
-                      child: Text(
-                        _query.trim().isEmpty
-                            ? 'Нет артистов'
-                            : 'Ничего не найдено',
-                        style: GoogleFonts.figtree(
-                          color: AppTheme.paperMuted,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    )
-                  : SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
-                      child: Wrap(
-                        alignment: WrapAlignment.center,
-                        spacing: 14,
-                        runSpacing: 16,
-                        children: [
-                          for (final entry in rows.asMap().entries)
-                            SizedBox(
-                              width: _cardWidth,
-                              height: _cardHeight,
-                              child: _ArtistTile(
-                                index: entry.key + 1,
-                                row: entry.value,
-                                photoPath: library.artistPhotoPath(
-                                      entry.value.name,
-                                    ) ??
-                                    entry.value.coverFromTracks(),
-                                highlight: _sort == _ArtistSort.plays &&
-                                    entry.value.rank > 0 &&
-                                    entry.value.rank <= 3,
-                                tracksLabel:
-                                    '${_number.format(entry.value.trackCount)} ${_trackWord(entry.value.trackCount)}',
-                                playsLabel:
-                                    '${_number.format(entry.value.playCount)} ${_listenWord(entry.value.playCount)}',
-                                onTap: () => _openArtist(entry.value),
-                              ),
-                            ),
-                        ],
-                      ),
+              ? Center(
+                  child: Text(
+                    _query.trim().isEmpty
+                        ? (_isProducers ? 'Нет продюсеров' : 'Нет артистов')
+                        : 'Ничего не найдено',
+                    style: GoogleFonts.figtree(
+                      color: AppTheme.paperMuted,
+                      fontWeight: FontWeight.w600,
                     ),
+                  ),
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: _cardWidth,
+                    mainAxisExtent: _cardHeight,
+                    mainAxisSpacing: 16,
+                    crossAxisSpacing: 14,
+                  ),
+                  itemCount: rows.length,
+                  itemBuilder: (context, index) {
+                    final row = rows[index];
+                    return _ArtistTile(
+                      index: index + 1,
+                      row: row,
+                      photoPath:
+                          library.artistPhotoPath(row.name) ?? row.coverPath,
+                      highlight:
+                          _sort == _ArtistSort.plays &&
+                          row.rank > 0 &&
+                          row.rank <= 3,
+                      tracked: !_isProducers &&
+                          _trackedNames.contains(
+                            WatchlistStore.normalizeName(row.name),
+                          ),
+                      tracksLabel:
+                          '${_number.format(row.trackCount)} ${_trackWord(row.trackCount)}',
+                      playsLabel:
+                          '${_number.format(row.playCount)} ${_listenWord(row.playCount)}',
+                      onTap: () => _openArtist(row),
+                    );
+                  },
+                ),
         ),
       ],
     );
@@ -343,10 +438,7 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
 }
 
 class _ArtistSortSwitcher extends StatelessWidget {
-  const _ArtistSortSwitcher({
-    required this.selected,
-    required this.onChanged,
-  });
+  const _ArtistSortSwitcher({required this.selected, required this.onChanged});
 
   final _ArtistSort selected;
   final ValueChanged<_ArtistSort> onChanged;
@@ -359,9 +451,7 @@ class _ArtistSortSwitcher extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.inkLift.withValues(alpha: 0.92),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: AppTheme.paper.withValues(alpha: 0.08),
-        ),
+        border: Border.all(color: AppTheme.paper.withValues(alpha: 0.08)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(3),
@@ -409,9 +499,7 @@ class _SortSegmentButton extends StatelessWidget {
           curve: Curves.easeOutCubic,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(
-            color: selected
-                ? _ArtistSortSwitcher._accent
-                : Colors.transparent,
+            color: selected ? _ArtistSortSwitcher._accent : Colors.transparent,
             borderRadius: BorderRadius.circular(999),
           ),
           child: Row(
@@ -487,26 +575,17 @@ class _SearchField extends StatelessWidget {
         fillColor: Colors.white.withValues(alpha: 0.05),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(
-            color: AppTheme.paper.withValues(alpha: 0.06),
-          ),
+          borderSide: BorderSide(color: AppTheme.paper.withValues(alpha: 0.06)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(
-            color: AppTheme.paper.withValues(alpha: 0.06),
-          ),
+          borderSide: BorderSide(color: AppTheme.paper.withValues(alpha: 0.06)),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(
-            color: AppTheme.lime.withValues(alpha: 0.45),
-          ),
+          borderSide: BorderSide(color: AppTheme.lime.withValues(alpha: 0.45)),
         ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 8,
-          vertical: 14,
-        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
       ),
     );
   }
@@ -518,6 +597,7 @@ class _ArtistTile extends StatefulWidget {
     required this.row,
     required this.photoPath,
     required this.highlight,
+    required this.tracked,
     required this.tracksLabel,
     required this.playsLabel,
     required this.onTap,
@@ -527,6 +607,7 @@ class _ArtistTile extends StatefulWidget {
   final _ArtistRow row;
   final String? photoPath;
   final bool highlight;
+  final bool tracked;
   final String tracksLabel;
   final String playsLabel;
   final VoidCallback onTap;
@@ -641,6 +722,32 @@ class _ArtistTileState extends State<_ArtistTile> {
                           ),
                         ),
                       ),
+                      if (widget.tracked)
+                        Positioned(
+                          top: 12,
+                          right: 12,
+                          child: Tooltip(
+                            message: 'Отслеживается в Новинках',
+                            waitDuration: const Duration(milliseconds: 280),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.45),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: AppTheme.lime.withValues(alpha: 0.55),
+                                ),
+                              ),
+                              child: const Padding(
+                                padding: EdgeInsets.all(6),
+                                child: Icon(
+                                  Icons.notifications_active_rounded,
+                                  size: 16,
+                                  color: AppTheme.lime,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       Positioned(
                         left: 14,
                         right: 14,
@@ -667,10 +774,7 @@ class _ArtistTileState extends State<_ArtistTile> {
                                 ),
                                 if (row.allVerified) ...[
                                   const SizedBox(width: 6),
-                                  const VerifiedBadge(
-                                    verified: true,
-                                    size: 15,
-                                  ),
+                                  const VerifiedBadge(verified: true, size: 15),
                                 ],
                               ],
                             ),

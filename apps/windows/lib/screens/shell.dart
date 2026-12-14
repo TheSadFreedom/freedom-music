@@ -19,11 +19,9 @@ import '../widgets/kept_icons.dart';
 import 'artists_screen.dart';
 import 'calendar_screen.dart';
 import 'chart_screen.dart';
-import 'collectives_screen.dart';
 import 'home_screen.dart';
 import 'new_releases_screen.dart';
 import 'playlists_screen.dart';
-import 'producers_screen.dart';
 import 'settings_screen.dart';
 
 class AppShell extends StatefulWidget {
@@ -40,9 +38,9 @@ class _AppShellState extends State<AppShell> {
   final Set<int> _openedTabs = {0};
 
   /// Per-tab navigators so detail pages don't cover the mini player.
-  /// Indices: 0..7 content, 8 settings. Sidecar mods are actions, not tabs.
+  /// Indices: 0..5 content, 6 settings. Sidecar mods are actions, not tabs.
   final List<GlobalKey<NavigatorState>> _navKeys = List.generate(
-    9,
+    7,
     (_) => GlobalKey<NavigatorState>(),
   );
 
@@ -63,8 +61,8 @@ class _AppShellState extends State<AppShell> {
     super.dispose();
   }
 
-  static const _topCount = 8;
-  static const _settingsTab = 8;
+  static const _topCount = 6;
+  static const _settingsTab = 6;
 
   static const _tabItems = <_NavItem>[
     _NavItem(
@@ -76,17 +74,6 @@ class _AppShellState extends State<AppShell> {
       icon: Icons.person_outline,
       selectedIcon: Icons.person,
       label: 'Артисты',
-    ),
-    _NavItem(
-      icon: Icons.headphones_rounded,
-      selectedIcon: Icons.headphones_rounded,
-      label: 'Продюсеры',
-    ),
-    _NavItem(
-      icon: Icons.people_outline,
-      selectedIcon: Icons.people_rounded,
-      label: 'Творческие объединения',
-      glyph: GroupsGlyph(),
     ),
     _NavItem(
       icon: Icons.bar_chart_outlined,
@@ -139,12 +126,10 @@ class _AppShellState extends State<AppShell> {
     final page = switch (index) {
       0 => HomeScreen(key: _homeKey),
       1 => const ArtistsScreen(),
-      2 => const ProducersScreen(),
-      3 => const CollectivesScreen(),
-      4 => const ChartScreen(),
-      5 => const CalendarScreen(),
-      6 => const PlaylistsScreen(),
-      7 => const NewReleasesScreen(),
+      2 => const ChartScreen(),
+      3 => const CalendarScreen(),
+      4 => const PlaylistsScreen(),
+      5 => const NewReleasesScreen(),
       _ => const SettingsScreen(),
     };
 
@@ -154,23 +139,19 @@ class _AppShellState extends State<AppShell> {
         if (index != 0)
           AmbientBackdrop(
             accent: switch (index) {
-              1 => const Color(0xFF3D6B8B),
-              2 => const Color(0xFF6B8B3D),
-              3 => const Color(0xFF6B5A8B),
-              4 => const Color(0xFF8B6B3D),
-              5 => const Color(0xFF3D6E8B),
-              6 => const Color(0xFF5A3A6E),
-              7 => const Color(0xFF8B6B3D),
+              1 => const Color(0xFF3A3A3A),
+              2 => const Color(0xFF505050),
+              3 => const Color(0xFF3A3A3A),
+              4 => const Color(0xFF484848),
+              5 => const Color(0xFF505050),
               _ => AppTheme.moss,
             },
             secondary: switch (index) {
-              7 => const Color(0xFF5A3A2A),
-              6 => const Color(0xFF3D2A5C),
-              5 => const Color(0xFF2A4A5C),
-              4 => const Color(0xFF5A3A2A),
-              3 => const Color(0xFF3A2A4A),
-              2 => const Color(0xFF3A4A2A),
-              _ => const Color(0xFF2A4A5C),
+              5 => const Color(0xFF2A2A2A),
+              4 => const Color(0xFF222222),
+              3 => const Color(0xFF1E1E1E),
+              2 => const Color(0xFF2A2A2A),
+              _ => const Color(0xFF1E1E1E),
             },
           ),
         page,
@@ -285,10 +266,7 @@ class _AppShellState extends State<AppShell> {
     final railSelected = selectedSlot >= 0 ? selectedSlot : 0;
 
     if (compact) {
-      return const Material(
-        color: Color(0xFF1A1A1A),
-        child: CompactPlayer(),
-      );
+      return const Material(color: Color(0xFF1A1A1A), child: CompactPlayer());
     }
 
     final body = Row(
@@ -340,9 +318,7 @@ class _AppShellState extends State<AppShell> {
         child: Column(
           children: [
             if (desktop) const AppTitleBar(),
-            Expanded(
-              child: desktop ? DragToResizeArea(child: body) : body,
-            ),
+            Expanded(child: desktop ? DragToResizeArea(child: body) : body),
             if (!wide)
               NavigationBar(
                 selectedIndex: railSelected,
@@ -489,7 +465,8 @@ class _RailButton extends StatelessWidget {
               child: Center(
                 child: IconTheme(
                   data: IconThemeData(color: color, size: 24),
-                  child: item.glyph ??
+                  child:
+                      item.glyph ??
                       Icon(
                         selected ? item.selectedIcon : item.icon,
                         color: color,
@@ -508,8 +485,11 @@ class _RailButton extends StatelessWidget {
 int _lastKeyboardLayout = 0;
 bool _pendingLayoutChar = false;
 
-final int Function(int threadId) _keyboardLayout = DynamicLibrary.open('user32.dll')
-    .lookupFunction<IntPtr Function(Uint32), int Function(int)>('GetKeyboardLayout');
+final int Function(int threadId) _keyboardLayout =
+    DynamicLibrary.open('user32.dll')
+        .lookupFunction<IntPtr Function(Uint32), int Function(int)>(
+          'GetKeyboardLayout',
+        );
 
 bool _isLayoutModifier(LogicalKeyboardKey key) {
   return key == LogicalKeyboardKey.shift ||
