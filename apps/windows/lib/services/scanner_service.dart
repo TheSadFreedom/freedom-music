@@ -8,6 +8,7 @@ import '../data/app_paths.dart';
 import '../data/database.dart';
 import '../data/track_key.dart';
 import '../models/track.dart';
+import '../src/rust/api/scan.dart' as rust_scan;
 import 'metadata_writer.dart';
 
 class ScanProgress {
@@ -63,6 +64,9 @@ class ScannerService {
 
   bool _cancelRequested = false;
 
+  /// Batch size for parallel Rust tag reads (keeps cancel responsive).
+  static const _tagBatchSize = 48;
+
   void requestCancel() => _cancelRequested = true;
 
   Future<ScanResult> scan({
@@ -78,12 +82,8 @@ class ScannerService {
       await musicRoot.create(recursive: true);
     }
 
-    final files = await musicRoot
-        .list(recursive: true, followLinks: false)
-        .where((e) => e is File && _isAudio(e.path))
-        .cast<File>()
-        .toList();
-
+    // Fast recursive walk in Rust (in-process DLL).
+    final listed = await rust_scan.listAudioFiles(musicDir: _paths.musicDir);
     final existingMtimes = await _db.getFileMtimes();
     final seenPaths = <String>{};
 
@@ -94,24 +94,24 @@ class ScannerService {
     final addedTracks = <Track>[];
     var cancelled = false;
 
-    for (final file in files) {
+    final pending = <({String path, int mtimeMs})>[];
+
+    for (final entry in listed) {
       if (_cancelRequested) {
         cancelled = true;
         break;
       }
 
-      final filePath = p.normalize(file.path);
+      final filePath = p.normalize(entry.path);
       seenPaths.add(filePath);
-
-      final stat = await file.stat();
-      final mtimeMs = stat.modified.millisecondsSinceEpoch;
+      final mtimeMs = entry.mtimeMs.toInt();
       final prev = existingMtimes[filePath];
 
       processed++;
       onProgress?.call(
         ScanProgress(
           processed: processed,
-          total: files.length,
+          total: listed.length,
           added: added,
           updated: updated,
           skipped: skipped,
@@ -130,23 +130,74 @@ class ScannerService {
         continue;
       }
 
-      final track = await _readTrack(file);
-      if (track == null) {
-        skipped++;
-        continue;
-      }
+      pending.add((path: filePath, mtimeMs: mtimeMs));
+    }
 
-      await _db.upsertTrackFile(
-        track: track,
-        filePath: filePath,
-        mtimeMs: mtimeMs,
-      );
+    if (!cancelled) {
+      for (var i = 0; i < pending.length; i += _tagBatchSize) {
+        if (_cancelRequested) {
+          cancelled = true;
+          break;
+        }
+        final end = (i + _tagBatchSize).clamp(0, pending.length);
+        final batch = pending.sublist(i, end);
+        final mtimeByPath = {
+          for (final item in batch) item.path: item.mtimeMs,
+        };
 
-      if (prev == null) {
-        added++;
-        addedTracks.add(track);
-      } else {
-        updated++;
+        final tags = await rust_scan.readAudioTagsMany(
+          paths: [for (final item in batch) item.path],
+        );
+        final byPath = <String, rust_scan.AudioTags>{
+          for (final tag in tags) p.normalize(tag.path): tag,
+        };
+
+        for (final item in batch) {
+          if (_cancelRequested) {
+            cancelled = true;
+            break;
+          }
+
+          final tag = byPath[item.path];
+          Track? track;
+          if (tag != null) {
+            track = await _trackFromRustTags(tag);
+          } else {
+            // Fallback to Dart reader if Rust skipped the file.
+            track = await _readTrack(File(item.path));
+          }
+          if (track == null) {
+            skipped++;
+            continue;
+          }
+
+          final mtimeMs = mtimeByPath[item.path] ?? item.mtimeMs;
+          final prev = existingMtimes[item.path];
+          await _db.upsertTrackFile(
+            track: track,
+            filePath: item.path,
+            mtimeMs: mtimeMs,
+          );
+
+          if (prev == null) {
+            added++;
+            addedTracks.add(track);
+          } else {
+            updated++;
+          }
+
+          onProgress?.call(
+            ScanProgress(
+              processed: processed,
+              total: listed.length,
+              added: added,
+              updated: updated,
+              skipped: skipped,
+              currentFile: p.basename(item.path),
+            ),
+          );
+        }
+        if (cancelled) break;
       }
     }
 
@@ -165,9 +216,64 @@ class ScannerService {
       updated: updated,
       skipped: skipped,
       removed: actuallyRemoved,
-      totalFiles: files.length,
+      totalFiles: listed.length,
       addedTracks: addedTracks,
       cancelled: cancelled,
+    );
+  }
+
+  Future<Track> _trackFromRustTags(rust_scan.AudioTags tag) async {
+    final titleRaw = tag.title?.trim();
+    final title = isBlankMeta(titleRaw)
+        ? p.basenameWithoutExtension(tag.path)
+        : titleRaw!;
+    final artist = storedArtists(tag.artist);
+    final rawAlbum = tag.album?.trim();
+    final album = isBlankMeta(rawAlbum) ? 'Unknown' : rawAlbum!;
+    final genreRaw = tag.genre
+            ?.split(RegExp(r'[,;|/]'))
+            .map((g) => g.trim())
+            .where((g) => !isBlankMeta(g))
+            .join(', ') ??
+        '';
+    final genre = genreRaw.isEmpty ? 'Unknown' : genreRaw;
+    final albumArtist = storedPeople(tag.albumArtist);
+    final producer = storedPeople(tag.producer);
+    final noteRaw = tag.note?.trim();
+    final note = isBlankMeta(noteRaw) ? null : noteRaw;
+    final lyrics = tag.lyrics?.trim();
+    final durationMs = tag.durationMs?.toInt();
+
+    final trackKey = buildTrackKey(
+      artist: artist,
+      title: title,
+      album: album,
+      note: note,
+    );
+
+    String? coverPath;
+    final bytes = tag.coverBytes;
+    if (bytes != null && bytes.isNotEmpty) {
+      coverPath = await _saveCoverBytes(trackKey, bytes, tag.coverMime);
+    }
+
+    return Track(
+      trackKey: trackKey,
+      title: title,
+      artist: artist,
+      album: album,
+      genre: genre,
+      albumArtist: albumArtist,
+      producer: producer,
+      note: note,
+      lyrics: (lyrics == null || lyrics.isEmpty) ? null : lyrics,
+      year: tag.year,
+      trackNumber: tag.trackNumber,
+      trackTotal: tag.trackTotal,
+      discNumber: tag.discNumber,
+      durationMs: durationMs,
+      coverPath: coverPath,
+      filePaths: [tag.path],
     );
   }
 
@@ -315,6 +421,28 @@ class ScannerService {
     return rebound;
   }
 
+  Future<String?> _saveCoverBytes(
+    String trackKey,
+    Uint8List bytes,
+    String? mime,
+  ) async {
+    try {
+      if (bytes.isEmpty) return null;
+      final ext = switch (mime?.toLowerCase()) {
+        'image/png' || 'png' => '.png',
+        'image/webp' || 'webp' => '.webp',
+        _ => '.jpg',
+      };
+      final out = File(p.join(_paths.coversDir, '$trackKey$ext'));
+      if (!await out.exists()) {
+        await out.writeAsBytes(bytes, flush: true);
+      }
+      return out.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<String?> _saveCover(String trackKey, Picture picture) async {
     try {
       final bytes = picture.bytes;
@@ -338,17 +466,5 @@ class ScannerService {
     final t = meta.title?.trim();
     if (!isBlankMeta(t)) return t!;
     return p.basenameWithoutExtension(filePath);
-  }
-
-  bool _isAudio(String path) {
-    final ext = p.extension(path).toLowerCase();
-    return const {
-      '.mp3',
-      '.flac',
-      '.m4a',
-      '.aac',
-      '.wav',
-      '.ogg',
-    }.contains(ext);
   }
 }

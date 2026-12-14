@@ -12,12 +12,14 @@ import 'data/app_paths.dart';
 import 'data/database.dart';
 import 'navigation/app_navigator.dart';
 import 'screens/shell.dart';
+import 'services/action_log.dart';
 import 'services/audio_handler.dart';
 import 'services/desktop_shell.dart';
 import 'services/library_service.dart';
 import 'services/mod_service.dart';
 import 'services/player_service.dart';
 import 'services/settings_service.dart';
+import 'src/rust/frb_generated.dart';
 import 'sync/sync_service.dart';
 import 'theme/app_theme.dart';
 import 'utils/ensure_temp.dart';
@@ -32,6 +34,8 @@ Future<void> main() async {
   // До MediaKit: иначе debug NativeReferenceHolder может зависнуть навсегда.
   final earlyPaths = await AppPaths.resolve();
   ensureWritableTemp(p.join(earlyPaths.dataDir, 'tmp'));
+  await ActionLog.init(earlyPaths);
+  await RustLib.init();
   MediaKit.ensureInitialized();
 
   // Keep decoded covers bounded (full-res Image.file can otherwise balloon RAM).
@@ -43,7 +47,7 @@ Future<void> main() async {
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: Brightness.light,
-      systemNavigationBarColor: Color(0xFF0E0E0C),
+      systemNavigationBarColor: Color(0xFF0A0A0A),
       systemNavigationBarIconBrightness: Brightness.light,
     ),
   );
@@ -55,7 +59,7 @@ Future<void> main() async {
       size: Size(1280, 720),
       minimumSize: Size(880, 560),
       center: true,
-      backgroundColor: Color(0xFF071519),
+      backgroundColor: Color(0xFF0A0A0A),
       skipTaskbar: false,
       title: 'Freedom Music',
       titleBarStyle: TitleBarStyle.hidden,

@@ -33,6 +33,10 @@ migrate_working_dir/
 /build/
 /coverage/
 
+# Rust / flutter_rust_bridge
+/rust/target/
+**/cargokit/build/
+
 # Symbolication related
 app.*.symbols
 

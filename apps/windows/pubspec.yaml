@@ -38,6 +38,9 @@ dependencies:
   uuid: ^4.6.0
   url_launcher: ^6.3.3
   flutter_svg: ^2.3.2
+  fm_core:
+    path: rust_builder
+  flutter_rust_bridge: 2.11.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
