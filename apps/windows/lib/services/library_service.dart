@@ -17,6 +17,7 @@ import '../models/playlist.dart';
 import '../models/playlist_mosaic.dart';
 import '../models/track.dart';
 import '../utils/lyrics_format.dart';
+import 'action_log.dart';
 import 'artist_photos_pack.dart';
 import 'backup_service.dart';
 import 'lyrics_service.dart';
@@ -62,14 +63,13 @@ class LibraryService extends ChangeNotifier {
     required AppPaths paths,
     required AppDatabase db,
     required SettingsService settings,
-    SyncService? sync,
-  })  : _paths = paths,
-        _db = db,
-        _settings = settings,
-        _sync = sync,
-        _scanner = ScannerService(paths: paths, db: db),
-        _lyrics = LyricsService(),
-        _backup = BackupService(paths: paths, db: db, settings: settings);
+    this._sync,
+  }) : _paths = paths,
+       _db = db,
+       _settings = settings,
+       _scanner = ScannerService(paths: paths, db: db),
+       _lyrics = LyricsService(),
+       _backup = BackupService(paths: paths, db: db, settings: settings);
 
   final AppPaths _paths;
   final AppDatabase _db;
@@ -87,6 +87,7 @@ class LibraryService extends ChangeNotifier {
     _playStatsEpoch++;
     notifyListeners();
   }
+
   final ScannerService _scanner;
 
   /// Плеер освобождает открытые файлы перед записью тегов (Windows rename).
@@ -94,6 +95,8 @@ class LibraryService extends ChangeNotifier {
     Iterable<String> paths,
     Future<T> Function() action, {
     void Function(T result)? beforeRelock,
+    bool resumeAfter,
+    Iterable<String> trackKeys,
   })?
   unlockAudioForWrite;
   final LyricsService _lyrics;
@@ -126,8 +129,6 @@ class LibraryService extends ChangeNotifier {
   /// normalizeTag(card) → other names that open the same producer card.
   Map<String, List<String>> _producerAliasLabelsByCard = {};
 
-  List<CreativeCollective> _collectives = [];
-
   _CatalogIndex? _catalogIndex;
   String? _catalogQuery;
   CatalogSearch? _catalogHit;
@@ -148,6 +149,7 @@ class LibraryService extends ChangeNotifier {
   Map<String, List<Track>>? _producerCache;
   Map<String, List<Track>>? _folderCache;
   List<ReleaseCalendarSection>? _calendarCache;
+  Map<String, String?>? _calendarCoverCache;
 
   void _dropSlices() {
     _catalogCache = null;
@@ -156,6 +158,7 @@ class LibraryService extends ChangeNotifier {
     _producerCache = null;
     _folderCache = null;
     _calendarCache = null;
+    _calendarCoverCache = null;
     _artistsWithOwnReleasesCache = null;
   }
 
@@ -163,27 +166,35 @@ class LibraryService extends ChangeNotifier {
     if (_catalogCache != null) return;
     final catalog = <Track>[];
     final genre = <String, List<Track>>{};
+    final genreSeen = <String, Set<String>>{};
     final artist = <String, List<Track>>{};
+    final artistSeen = <String, Set<String>>{};
     final artistLabels = <String, String>{};
     final producer = <String, List<Track>>{};
+    final producerSeen = <String, Set<String>>{};
     final producerLabels = <String, String>{};
 
     for (final track in _tracks) {
       catalog.add(track);
+      final key = track.trackKey;
       for (final name in track.genres) {
-        final list = genre.putIfAbsent(name, () => []);
-        if (!list.any((existing) => existing.trackKey == track.trackKey)) {
-          list.add(track);
-        }
+        if (!(genreSeen[name] ??= {}).add(key)) continue;
+        genre.putIfAbsent(name, () => []).add(track);
       }
-      _putArtist(track, artist, artistLabels);
+      for (final raw in track.artists) {
+        final card = artistCardName(raw);
+        final label = artistLabels.putIfAbsent(card.toLowerCase(), () => card);
+        if (!(artistSeen[label] ??= {}).add(key)) continue;
+        artist.putIfAbsent(label, () => []).add(track);
+      }
       for (final raw in producerNames(track.producer)) {
         final card = producerCardName(raw);
-        final label = producerLabels.putIfAbsent(card.toLowerCase(), () => card);
-        final list = producer.putIfAbsent(label, () => []);
-        if (!list.any((existing) => existing.trackKey == track.trackKey)) {
-          list.add(track);
-        }
+        final label = producerLabels.putIfAbsent(
+          card.toLowerCase(),
+          () => card,
+        );
+        if (!(producerSeen[label] ??= {}).add(key)) continue;
+        producer.putIfAbsent(label, () => []).add(track);
       }
     }
 
@@ -191,21 +202,6 @@ class LibraryService extends ChangeNotifier {
     _genreCache = _sortedTrackMap(genre);
     _artistCache = _sortedTrackMap(artist);
     _producerCache = _sortedTrackMap(producer);
-  }
-
-  void _putArtist(
-    Track track,
-    Map<String, List<Track>> map,
-    Map<String, String> labels,
-  ) {
-    for (final raw in track.artists) {
-      final card = artistCardName(raw);
-      final label = labels.putIfAbsent(card.toLowerCase(), () => card);
-      final list = map.putIfAbsent(label, () => []);
-      if (!list.any((existing) => existing.trackKey == track.trackKey)) {
-        list.add(track);
-      }
-    }
   }
 
   Map<String, List<Track>> _sortedTrackMap(Map<String, List<Track>> map) {
@@ -231,15 +227,32 @@ class LibraryService extends ChangeNotifier {
     _calendarCache = sections;
     return sections;
   }
+
+  /// Cover path for calendar chips. Resolved once per release until slices drop.
+  /// Skips repeated `existsSync` on scroll rebuilds.
+  String? calendarReleaseCover(ArtistRelease release) {
+    final key = releaseCoverKey(release);
+    final cache = _calendarCoverCache ??= {};
+    if (cache.containsKey(key)) return cache[key];
+    final path = releaseCover(release);
+    cache[key] = path;
+    return path;
+  }
+
   List<Playlist> get playlists {
     if (_settings.syncCloudPlaylist) return _playlists;
-    return [for (final p in _playlists) if (!p.isCloud) p];
+    return [
+      for (final p in _playlists)
+        if (!p.isCloud) p,
+    ];
   }
+
   bool get loading => _loading;
   bool get scanning => _scanning;
   ScanProgress? get scanProgress => _scanProgress;
   String? get lastScanMessage => _lastScanMessage;
   List<JobLogEntry> get jobLog => List.unmodifiable(_jobLog);
+
   /// Progress ticks for settings. Other screens do not listen to this.
   final jobUi = _JobUi();
   DateTime _jobPaintAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -316,7 +329,6 @@ class LibraryService extends ChangeNotifier {
     _trackKeyAlias.clear();
     _playlists = await _db.getPlaylists();
     await _loadArtistAliases();
-    await _loadCollectives();
     _invalidateSearch();
     _error = null;
     notifyListeners();
@@ -368,151 +380,18 @@ class LibraryService extends ChangeNotifier {
     _producerAliasLabelsByCard = producer.labels;
   }
 
-  Future<void> _loadCollectives() async {
-    _collectives = await _db.getCollectives();
-  }
-
-  List<CreativeCollective> get collectives =>
-      List<CreativeCollective>.unmodifiable(_collectives);
-
-  Set<String> get collectiveHiddenArtistKeys {
-    return {
-      for (final c in _collectives)
-        if (c.hidesArtist && c.name.trim().isNotEmpty) c.name.trim().toLowerCase(),
-    };
-  }
-
-  /// Artist cards for the Artists tab (hides collective identities).
-  Map<String, List<Track>> tracksByArtistForTab() {
-    final all = tracksByArtist();
-    final hidden = collectiveHiddenArtistKeys;
-    if (hidden.isEmpty) return all;
-    return {
-      for (final e in all.entries)
-        if (!hidden.contains(e.key.toLowerCase())) e.key: e.value,
-    };
-  }
+  /// Artist cards for the Artists tab.
+  Map<String, List<Track>> tracksByArtistForTab() => tracksByArtist();
 
   /// Cached lowercase card keys with at least one own release (not guest-only).
   bool artistCardHasOwnReleases(String cardName) {
     _ensureTrackSlices();
-    final cache = _artistsWithOwnReleasesCache ??= computeArtistsWithOwnReleaseKeys(
-      _catalogCache!,
-      cardName: artistCardName,
-    );
+    final cache = _artistsWithOwnReleasesCache ??=
+        computeArtistsWithOwnReleaseKeys(
+          _catalogCache!,
+          cardName: artistCardName,
+        );
     return cache.contains(cardName.trim().toLowerCase());
-  }
-
-  CreativeCollective? collectiveById(String id) {
-    for (final c in _collectives) {
-      if (c.id == id) return c;
-    }
-    return null;
-  }
-
-  CreativeCollective? collectiveByName(String name) {
-    final key = name.trim().toLowerCase();
-    if (key.isEmpty) return null;
-    for (final c in _collectives) {
-      if (c.name.trim().toLowerCase() == key) return c;
-    }
-    return null;
-  }
-
-  /// Tracks of all members (+ tracks tagged with the collective name), unique by key.
-  List<Track> collectiveTracks(CreativeCollective collective) {
-    final byArtist = tracksByArtist();
-    final out = <Track>[];
-    final seen = <String>{};
-
-    void addAll(List<Track>? list) {
-      if (list == null) return;
-      for (final track in list) {
-        if (seen.add(track.trackKey)) out.add(track);
-      }
-    }
-
-    addAll(byArtist[collective.name]);
-    // Case-insensitive name lookup if exact key missing.
-    if (!byArtist.containsKey(collective.name)) {
-      final want = collective.name.trim().toLowerCase();
-      for (final e in byArtist.entries) {
-        if (e.key.toLowerCase() == want) {
-          addAll(e.value);
-          break;
-        }
-      }
-    }
-
-    for (final member in collective.members) {
-      addAll(byArtist[member]);
-      final want = member.trim().toLowerCase();
-      if (byArtist.containsKey(member)) continue;
-      for (final e in byArtist.entries) {
-        if (e.key.toLowerCase() == want) {
-          addAll(e.value);
-          break;
-        }
-      }
-    }
-
-    out.sort((a, b) {
-      final byArtistName = a.displayArtist.toLowerCase().compareTo(
-            b.displayArtist.toLowerCase(),
-          );
-      if (byArtistName != 0) return byArtistName;
-      return a.displayTitle.toLowerCase().compareTo(b.displayTitle.toLowerCase());
-    });
-    return out;
-  }
-
-  Future<CreativeCollective> createCollective({
-    required String name,
-    required List<String> members,
-    required bool hidesArtist,
-  }) async {
-    final trimmed = name.trim();
-    if (trimmed.isEmpty) {
-      throw ArgumentError('Название объединения пустое');
-    }
-    final filtered = [
-      for (final m in members)
-        if (m.trim().isNotEmpty &&
-            m.trim().toLowerCase() != trimmed.toLowerCase())
-          m.trim(),
-    ];
-    final created = await _db.insertCollective(
-      name: trimmed,
-      hidesArtist: hidesArtist,
-      members: filtered,
-    );
-    await _loadCollectives();
-    notifyListeners();
-    return created;
-  }
-
-  Future<void> updateCollective(CreativeCollective collective) async {
-    final trimmed = collective.name.trim();
-    if (trimmed.isEmpty) {
-      throw ArgumentError('Название объединения пустое');
-    }
-    final filtered = [
-      for (final m in collective.members)
-        if (m.trim().isNotEmpty &&
-            m.trim().toLowerCase() != trimmed.toLowerCase())
-          m.trim(),
-    ];
-    await _db.updateCollective(
-      collective.copyWith(name: trimmed, members: filtered),
-    );
-    await _loadCollectives();
-    notifyListeners();
-  }
-
-  Future<void> deleteCollective(String id) async {
-    await _db.deleteCollective(id);
-    await _loadCollectives();
-    notifyListeners();
   }
 
   ({Map<String, String> toCard, Map<String, List<String>> labels}) _aliasIndex(
@@ -542,7 +421,8 @@ class LibraryService extends ChangeNotifier {
   }
 
   /// Name shown on the artist card. Track tags are not rewritten.
-  String artistCardName(String artistName) => _cardName(artistName, _aliasToCard);
+  String artistCardName(String artistName) =>
+      _cardName(artistName, _aliasToCard);
 
   /// Name shown on the producer card. Track tags are not rewritten.
   String producerCardName(String producerName) =>
@@ -678,94 +558,134 @@ class LibraryService extends ChangeNotifier {
   Future<void> moveToTrash(String trackKey) async {
     final existing = _rawTrackByKey(trackKey);
     if (existing != null && existing.isTrashed) return;
+    final subject = _trackSubject(existing) ?? 'key=$trackKey';
 
-    final trash = trashPlaylist;
-    final containing = await _db.playlistIdsContainingTrack(trackKey);
-    final touched = <int>{
-      ...containing.where((id) => trash == null || id != trash.id),
-      if (trash != null) trash.id,
-    };
+    try {
+      final trash = trashPlaylist;
+      final containing = await _db.playlistIdsContainingTrack(trackKey);
+      final touched = <int>{
+        ...containing.where((id) => trash == null || id != trash.id),
+        if (trash != null) trash.id,
+      };
 
-    await _db.moveTrackToTrash(trackKey);
-    final track = _rawTrackByKey(trackKey);
-    if (track != null) {
-      _replaceTrack(trackKey, track.copyWith(trashedAt: DateTime.now()));
+      await _db.moveTrackToTrash(trackKey);
+      final track = _rawTrackByKey(trackKey);
+      if (track != null) {
+        _replaceTrack(trackKey, track.copyWith(trashedAt: DateTime.now()));
+      }
+      for (final id in containing) {
+        if (trash != null && id == trash.id) continue;
+        _bumpPlaylistCount(id, -1);
+      }
+      if (trash != null) _bumpPlaylistCount(trash.id, 1);
+      _finishPlaylistMutation(touchedPlaylistIds: touched);
+      ActionLog.record('track.trash', subject: subject);
+    } catch (e) {
+      ActionLog.record('track.trash', subject: subject, error: e);
+      rethrow;
     }
-    for (final id in containing) {
-      if (trash != null && id == trash.id) continue;
-      _bumpPlaylistCount(id, -1);
-    }
-    if (trash != null) _bumpPlaylistCount(trash.id, 1);
-    _finishPlaylistMutation(touchedPlaylistIds: touched);
   }
 
   Future<void> restoreFromTrash(String trackKey) async {
-    final trash = trashPlaylist;
-    await _db.restoreTrackFromTrash(trackKey);
-    await _db.syncVerifiedPlaylistsMembership();
-    final track = _rawTrackByKey(trackKey);
-    if (track != null) {
-      _replaceTrack(trackKey, track.copyWith(trashedAt: null));
+    final existing = _rawTrackByKey(trackKey);
+    final subject = _trackSubject(existing) ?? 'key=$trackKey';
+    try {
+      final trash = trashPlaylist;
+      await _db.restoreTrackFromTrash(trackKey);
+      await _db.syncVerifiedPlaylistsMembership();
+      final track = _rawTrackByKey(trackKey);
+      if (track != null) {
+        _replaceTrack(trackKey, track.copyWith(trashedAt: null));
+      }
+      if (trash != null) _bumpPlaylistCount(trash.id, -1);
+      _playlists = await _db.getPlaylists();
+      _finishPlaylistMutation(
+        touchedPlaylistIds: {if (trash != null) trash.id},
+      );
+      ActionLog.record('track.restore', subject: subject);
+    } catch (e) {
+      ActionLog.record('track.restore', subject: subject, error: e);
+      rethrow;
     }
-    if (trash != null) _bumpPlaylistCount(trash.id, -1);
-    _playlists = await _db.getPlaylists();
-    _finishPlaylistMutation(
-      touchedPlaylistIds: {if (trash != null) trash.id},
-    );
   }
 
   /// Permanently delete track files from disk and remove from the library.
   Future<void> deleteTrackPermanently(String trackKey) async {
-    final containing = await _db.playlistIdsContainingTrack(trackKey);
     final live = _rawTrackByKey(trackKey);
-    final filePaths = live?.filePaths ?? const <String>[];
-    final coverPath = live?.coverPath;
+    final subject = _trackSubject(live) ?? 'key=$trackKey';
+    try {
+      final containing = await _db.playlistIdsContainingTrack(trackKey);
+      final filePaths = live?.filePaths ?? const <String>[];
+      final coverPath = live?.coverPath;
 
-    final meta = await _db.deleteTrackPermanently(trackKey);
-    _tracks = [
-      for (final track in _tracks)
-        if (track.trackKey != trackKey) track,
-    ];
-    _dropSlices();
-    for (final id in containing) {
-      _bumpPlaylistCount(id, -1);
+      final meta = await _db.deleteTrackPermanently(trackKey);
+      _tracks = [
+        for (final track in _tracks)
+          if (track.trackKey != trackKey) track,
+      ];
+      _dropSlices();
+      for (final id in containing) {
+        _bumpPlaylistCount(id, -1);
+      }
+      _finishPlaylistMutation(touchedPlaylistIds: containing);
+
+      final paths = meta.filePaths.isNotEmpty ? meta.filePaths : filePaths;
+      final cover = meta.coverPath ?? coverPath;
+      unawaited(
+        _deleteTrackFiles(
+          trackKey: trackKey,
+          filePaths: paths,
+          coverPath: cover,
+        ),
+      );
+      ActionLog.record('track.delete', subject: subject);
+    } catch (e) {
+      ActionLog.record('track.delete', subject: subject, error: e);
+      rethrow;
     }
-    _finishPlaylistMutation(touchedPlaylistIds: containing);
-
-    final paths = meta.filePaths.isNotEmpty ? meta.filePaths : filePaths;
-    final cover = meta.coverPath ?? coverPath;
-    unawaited(_deleteTrackFiles(
-      trackKey: trackKey,
-      filePaths: paths,
-      coverPath: cover,
-    ));
   }
 
   /// Permanently delete every track currently in trash. Returns deleted keys.
   Future<List<String>> emptyTrash() async {
-    final purged = await _db.purgeAllTrashedTracks();
-    if (purged.trackKeys.isEmpty) return const [];
+    try {
+      final purged = await _db.purgeAllTrashedTracks();
+      if (purged.trackKeys.isEmpty) return const [];
 
-    final remove = purged.trackKeys.toSet();
-    _tracks = [
-      for (final track in _tracks)
-        if (!remove.contains(track.trackKey)) track,
-    ];
-    _dropSlices();
-    final trash = trashPlaylist;
-    if (trash != null) {
-      _bumpPlaylistCount(trash.id, -trash.trackCount);
+      final remove = purged.trackKeys.toSet();
+      _tracks = [
+        for (final track in _tracks)
+          if (!remove.contains(track.trackKey)) track,
+      ];
+      _dropSlices();
+      final trash = trashPlaylist;
+      if (trash != null) {
+        _bumpPlaylistCount(trash.id, -trash.trackCount);
+      }
+      _finishPlaylistMutation(
+        touchedPlaylistIds: {if (trash != null) trash.id},
+      );
+
+      unawaited(
+        _deletePurgedFiles(
+          trackKeys: purged.trackKeys,
+          filePaths: purged.filePaths,
+          coverPaths: purged.coverPaths,
+        ),
+      );
+      ActionLog.record(
+        'trash.empty',
+        detail: 'count=${purged.trackKeys.length}',
+      );
+      return purged.trackKeys;
+    } catch (e) {
+      ActionLog.record('trash.empty', error: e);
+      rethrow;
     }
-    _finishPlaylistMutation(
-      touchedPlaylistIds: {if (trash != null) trash.id},
-    );
+  }
 
-    unawaited(_deletePurgedFiles(
-      trackKeys: purged.trackKeys,
-      filePaths: purged.filePaths,
-      coverPaths: purged.coverPaths,
-    ));
-    return purged.trackKeys;
+  String? _trackSubject(Track? track) {
+    if (track == null) return null;
+    return 'track=${track.displayArtist} - ${track.displayTitle}';
   }
 
   Future<void> _deleteTrackFiles({
@@ -809,9 +729,7 @@ class LibraryService extends ChangeNotifier {
       }
     }
 
-    await Future.wait([
-      for (var w = 0; w < concurrency; w++) worker(),
-    ]);
+    await Future.wait([for (var w = 0; w < concurrency; w++) worker()]);
     for (final key in trackKeys) {
       try {
         await MetadataWriter.deleteCovers(_paths, key);
@@ -862,16 +780,25 @@ class LibraryService extends ChangeNotifier {
       final modeLabel = force
           ? 'Полный перескан. '
           : newOnly
-              ? 'Только новые файлы. '
-              : '';
-      final renamedLabel =
-          renamed > 0 ? ' Переименовано: $renamed.' : '';
+          ? 'Только новые файлы. '
+          : '';
+      final renamedLabel = renamed > 0 ? ' Переименовано: $renamed.' : '';
+      final action = force
+          ? 'scan.full'
+          : newOnly
+          ? 'scan.new'
+          : 'scan.startup';
       if (result.cancelled) {
         _lastScanMessage =
             '$modeLabel'
             'Сканирование остановлено. '
             'Успели: новых ${result.added}, обновлено ${result.updated}, '
             'без изменений ${result.skipped}.$renamedLabel';
+        ActionLog.record(
+          action,
+          detail:
+              'cancelled added=${result.added} updated=${result.updated} renamed=$renamed',
+        );
       } else {
         _lastScanMessage =
             '$modeLabel'
@@ -879,10 +806,21 @@ class LibraryService extends ChangeNotifier {
             'Новых: ${result.added}, обновлено: ${result.updated}, '
             'без изменений: ${result.skipped}, удалено: ${result.removed}.'
             '$renamedLabel';
+        ActionLog.record(
+          action,
+          detail:
+              'files=${result.totalFiles} added=${result.added} updated=${result.updated} removed=${result.removed} renamed=$renamed',
+        );
       }
     } catch (e) {
       _error = e.toString();
       _lastScanMessage = 'Ошибка сканирования: $e';
+      final action = force
+          ? 'scan.full'
+          : newOnly
+          ? 'scan.new'
+          : 'scan.startup';
+      ActionLog.record(action, error: e);
     } finally {
       _scanning = false;
       _cancelFill = false;
@@ -914,9 +852,9 @@ class LibraryService extends ChangeNotifier {
       }
 
       Future<Track> rename() => MetadataWriter.renameFilesToMetadata(
-            track,
-            musicDir: _paths.musicDir,
-          );
+        track,
+        musicDir: _paths.musicDir,
+      );
 
       Track updated;
       try {
@@ -946,6 +884,9 @@ class LibraryService extends ChangeNotifier {
       );
       _replaceTrack(track.trackKey, updated);
       renamed++;
+    }
+    if (renamed > 0) {
+      ActionLog.record('files.rename', detail: 'after=scan count=$renamed');
     }
     return renamed;
   }
@@ -1086,12 +1027,12 @@ class LibraryService extends ChangeNotifier {
     for (final list in map.values) {
       list.sort((a, b) {
         final byArtist = a.displayArtist.toLowerCase().compareTo(
-              b.displayArtist.toLowerCase(),
-            );
+          b.displayArtist.toLowerCase(),
+        );
         if (byArtist != 0) return byArtist;
-        return a.displayTitle
-            .toLowerCase()
-            .compareTo(b.displayTitle.toLowerCase());
+        return a.displayTitle.toLowerCase().compareTo(
+          b.displayTitle.toLowerCase(),
+        );
       });
     }
     final keys = map.keys.toList()..sort(_compareFolderNames);
@@ -1145,10 +1086,12 @@ class LibraryService extends ChangeNotifier {
         .toList();
     list.sort((a, b) {
       final byArtist = a.displayArtist.toLowerCase().compareTo(
-            b.displayArtist.toLowerCase(),
-          );
+        b.displayArtist.toLowerCase(),
+      );
       if (byArtist != 0) return byArtist;
-      return a.displayTitle.toLowerCase().compareTo(b.displayTitle.toLowerCase());
+      return a.displayTitle.toLowerCase().compareTo(
+        b.displayTitle.toLowerCase(),
+      );
     });
     return list;
   }
@@ -1175,7 +1118,9 @@ class LibraryService extends ChangeNotifier {
   CatalogSearch searchCatalog(String query) {
     final normalized = query.trim().toLowerCase();
     if (normalized.isEmpty) return CatalogSearch.empty;
-    if (normalized == _catalogQuery && _catalogHit != null && _catalogIndex != null) {
+    if (normalized == _catalogQuery &&
+        _catalogHit != null &&
+        _catalogIndex != null) {
       return _catalogHit!;
     }
 
@@ -1257,8 +1202,8 @@ class LibraryService extends ChangeNotifier {
 
       final album = track.displayAlbum.trim();
       if (album.isEmpty || album.toLowerCase() == 'unknown') continue;
-      final artist = (track.albumArtist != null &&
-              track.albumArtist!.trim().isNotEmpty)
+      final artist =
+          (track.albumArtist != null && track.albumArtist!.trim().isNotEmpty)
           ? track.albumArtist!.trim()
           : track.displayArtist;
       final key = '${artist.toLowerCase()}\u0001${album.toLowerCase()}';
@@ -1271,9 +1216,13 @@ class LibraryService extends ChangeNotifier {
     for (final entry in albumGroups.entries) {
       final list = entry.value;
       list.sort((a, b) {
-        final byNumber = (a.trackNumber ?? 9999).compareTo(b.trackNumber ?? 9999);
+        final byNumber = (a.trackNumber ?? 9999).compareTo(
+          b.trackNumber ?? 9999,
+        );
         if (byNumber != 0) return byNumber;
-        return a.displayTitle.toLowerCase().compareTo(b.displayTitle.toLowerCase());
+        return a.displayTitle.toLowerCase().compareTo(
+          b.displayTitle.toLowerCase(),
+        );
       });
       final title = albumTitle[entry.key]!;
       final artist = albumArtist[entry.key]!;
@@ -1308,27 +1257,23 @@ class LibraryService extends ChangeNotifier {
     }
     albums.sort((a, b) {
       final byTitle = a.album.release.title.toLowerCase().compareTo(
-            b.album.release.title.toLowerCase(),
-          );
+        b.album.release.title.toLowerCase(),
+      );
       if (byTitle != 0) return byTitle;
-      return a.album.artist.toLowerCase().compareTo(b.album.artist.toLowerCase());
+      return a.album.artist.toLowerCase().compareTo(
+        b.album.artist.toLowerCase(),
+      );
     });
 
     final playlists = [
       for (final playlist in _playlists)
         _IxPlaylist(playlist, playlist.name.toLowerCase()),
-    ]..sort(
-        (a, b) => a.hay.compareTo(b.hay),
-      );
+    ]..sort((a, b) => a.hay.compareTo(b.hay));
 
     final built = _CatalogIndex(
       tracks: tracks,
       artists: _indexedPeople(artistCounts, artistLabels),
-      producers: _indexedPeople(
-        producerCounts,
-        producerLabels,
-        producer: true,
-      ),
+      producers: _indexedPeople(producerCounts, producerLabels, producer: true),
       albums: albums,
       playlists: playlists,
     );
@@ -1495,6 +1440,7 @@ class LibraryService extends ChangeNotifier {
 
     _lyricsFetching.add(key);
     notifyListeners();
+    final subject = _trackSubject(track) ?? 'key=$key';
     try {
       final hit = await _lyrics.fetchForTrack(track);
       if (hit == null || !hasLyrics(hit.text)) {
@@ -1503,10 +1449,12 @@ class LibraryService extends ChangeNotifier {
       }
       _lyricsMisses.remove(key);
       _lyricsSession[key] = hit.text;
+      ActionLog.record('lyrics.fetch', subject: subject);
       return _withSessionLyrics(trackByKey(key) ?? track);
     } catch (e, st) {
       debugPrint('lyrics lookup $key: $e\n$st');
       _lyricsMisses.add(key);
+      ActionLog.record('lyrics.fetch', subject: subject, error: e);
       return null;
     } finally {
       _lyricsFetching.remove(key);
@@ -1570,8 +1518,9 @@ class LibraryService extends ChangeNotifier {
     _trackKeyAlias[oldKey] = updated.trackKey;
     final rewired = <String, String>{};
     for (final entry in _trackKeyAlias.entries) {
-      rewired[entry.key] =
-          entry.value == oldKey ? updated.trackKey : entry.value;
+      rewired[entry.key] = entry.value == oldKey
+          ? updated.trackKey
+          : entry.value;
     }
     _trackKeyAlias
       ..clear()
@@ -1616,17 +1565,25 @@ class LibraryService extends ChangeNotifier {
     bool refreshLibrary = true,
     bool notify = true,
   }) async {
+    final subject = _trackSubject(track) ?? 'key=${track.trackKey}';
     Future<Track> write() async {
       final oldKey = track.trackKey;
-      var updated = await MetadataWriter.write(
-        track,
-        draft,
-        paths: _paths,
-      );
+      var updated = await MetadataWriter.write(track, draft, paths: _paths);
+      final beforePaths = List<String>.from(updated.filePaths);
       updated = await MetadataWriter.renameFilesToMetadata(
         updated,
         musicDir: _paths.musicDir,
       );
+      final renamed =
+          beforePaths.length != updated.filePaths.length ||
+          !_samePathList(beforePaths, updated.filePaths);
+      if (renamed) {
+        ActionLog.record(
+          'files.rename',
+          subject: _trackSubject(updated) ?? subject,
+          detail: 'after=metadata',
+        );
+      }
       await _db.applyMetadataEdit(oldTrackKey: oldKey, updated: updated);
       await _db.syncVerifiedPlaylistsMembership();
       await _evictCover(track.coverPath);
@@ -1639,22 +1596,40 @@ class LibraryService extends ChangeNotifier {
         _invalidateSearch();
         notifyListeners();
       }
+      final keyChanged = oldKey != updated.trackKey;
+      ActionLog.record(
+        'metadata.save',
+        subject: _trackSubject(updated) ?? subject,
+        detail:
+            'verified=${updated.verified}${keyChanged ? ' key_changed=true' : ''}',
+      );
       return updated;
     }
 
-    final unlock = unlockAudioForWrite;
-    if (unlock == null) return write();
-    return unlock(track.filePaths, write);
+    try {
+      final unlock = unlockAudioForWrite;
+      if (unlock == null) return await write();
+      return await unlock(track.filePaths, write);
+    } catch (e) {
+      ActionLog.record('metadata.save', subject: subject, error: e);
+      rethrow;
+    }
+  }
+
+  bool _samePathList(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!p.equals(a[i], b[i])) return false;
+    }
+    return true;
   }
 
   /// Подменяет аудиофайл: старые файлы с диска убираются, метаданные те же,
   /// в БД остаётся один путь.
   Future<Track> replaceTrackAudioFile(Track track, String pickedPath) async {
     final oldKey = track.trackKey;
-    final oldPaths = [
-      for (final path in track.filePaths) path,
-      pickedPath,
-    ];
+    final subject = _trackSubject(track) ?? 'key=$oldKey';
+    final oldPaths = [for (final path in track.filePaths) path, pickedPath];
 
     Future<Track> replace() async {
       final updated = await MetadataWriter.replaceAudioFile(
@@ -1672,20 +1647,49 @@ class LibraryService extends ChangeNotifier {
       await _evictCover(updated.coverPath);
       _replaceTrack(oldKey, updated);
       await publishMetadata();
+      ActionLog.record(
+        'audio.replace',
+        subject: _trackSubject(updated) ?? subject,
+      );
       return updated;
     }
 
-    final unlock = unlockAudioForWrite;
-    // Снимаем lock и со старого, и с выбранного пути (если он уже в music).
-    if (unlock == null) return replace();
-    return unlock(oldPaths, replace);
+    try {
+      final unlock = unlockAudioForWrite;
+      // Полный стоп этого трека — без resume после замены.
+      if (unlock == null) return await replace();
+      return await unlock(
+        oldPaths,
+        replace,
+        resumeAfter: false,
+        trackKeys: [oldKey],
+      );
+    } catch (e) {
+      ActionLog.record(
+        'audio.replace',
+        subject: subject,
+        detail: e is ReplaceAudioException ? 'step=${e.step}' : null,
+        error: e,
+      );
+      rethrow;
+    }
   }
 
   Future<int> createPlaylist(String name) async {
-    final id = await _db.createPlaylist(name);
-    await _sync?.enqueuePlaylistChange(id);
-    await reload();
-    return id;
+    try {
+      final id = await _db.createPlaylist(name);
+      await _sync?.enqueuePlaylistChange(id);
+      await reload();
+      ActionLog.record(
+        'playlist.create',
+        subject: 'playlist=$name',
+        detail: 'id=$id',
+      );
+      return id;
+    } catch (e) {
+      ActionLog.record('playlist.create', subject: 'playlist=$name', error: e);
+      rethrow;
+    }
   }
 
   Playlist? playlistById(int id) {
@@ -1698,17 +1702,48 @@ class LibraryService extends ChangeNotifier {
   Future<void> renamePlaylist(int id, String name) async {
     final pl = playlistById(id);
     if (pl == null || pl.isSystem) return;
-    await _db.renamePlaylist(id, name);
-    await _sync?.enqueuePlaylistChange(id);
-    await reload();
+    try {
+      await _db.renamePlaylist(id, name);
+      await _sync?.enqueuePlaylistChange(id);
+      await reload();
+      ActionLog.record(
+        'playlist.rename',
+        subject: 'playlist=$name',
+        detail: 'id=$id',
+      );
+    } catch (e) {
+      ActionLog.record(
+        'playlist.rename',
+        subject: 'playlist=$name',
+        detail: 'id=$id',
+        error: e,
+      );
+      rethrow;
+    }
   }
 
   Future<void> deletePlaylist(int id) async {
     final pl = playlistById(id);
     if (pl == null || pl.isSystem) return;
-    await _db.deletePlaylist(id);
-    await _sync?.enqueuePlaylistChange(id, deleted: true);
-    await reload();
+    final name = pl.name;
+    try {
+      await _db.deletePlaylist(id);
+      await _sync?.enqueuePlaylistChange(id, deleted: true);
+      await reload();
+      ActionLog.record(
+        'playlist.delete',
+        subject: 'playlist=$name',
+        detail: 'id=$id',
+      );
+    } catch (e) {
+      ActionLog.record(
+        'playlist.delete',
+        subject: 'playlist=$name',
+        detail: 'id=$id',
+        error: e,
+      );
+      rethrow;
+    }
   }
 
   /// Moves every track from a user playlist into another, then deletes the source.
@@ -1720,10 +1755,20 @@ class LibraryService extends ChangeNotifier {
     final target = playlistById(toId);
     if (source == null || target == null) return;
     if (source.isSystem || target.isSystem || source.id == target.id) return;
-    await _db.movePlaylistTracks(fromId: fromId, toId: toId);
-    await _sync?.enqueuePlaylistChange(fromId, deleted: true);
-    await _sync?.enqueuePlaylistChange(toId);
-    await reload();
+    try {
+      await _db.movePlaylistTracks(fromId: fromId, toId: toId);
+      await _sync?.enqueuePlaylistChange(fromId, deleted: true);
+      await _sync?.enqueuePlaylistChange(toId);
+      await reload();
+      ActionLog.record('playlist.reorder', detail: 'from=$fromId to=$toId');
+    } catch (e) {
+      ActionLog.record(
+        'playlist.reorder',
+        detail: 'from=$fromId to=$toId',
+        error: e,
+      );
+      rethrow;
+    }
   }
 
   Future<void> setPlaylistDescription(int id, String? description) async {
@@ -1737,17 +1782,29 @@ class LibraryService extends ChangeNotifier {
   }
 
   Future<void> setPlaylistCover(int id, Uint8List bytes) async {
-    await _paths.ensureDirectories();
-    final hash = sha1.convert(utf8.encode('playlist_$id')).toString();
-    final file = File(p.join(_paths.playlistsDir, '$hash.jpg'));
-    await file.writeAsBytes(bytes, flush: true);
-    await _db.updatePlaylistMeta(id: id, coverPath: file.path);
-    await reload();
+    try {
+      await _paths.ensureDirectories();
+      final hash = sha1.convert(utf8.encode('playlist_$id')).toString();
+      final file = File(p.join(_paths.playlistsDir, '$hash.jpg'));
+      await file.writeAsBytes(bytes, flush: true);
+      await _db.updatePlaylistMeta(id: id, coverPath: file.path);
+      await reload();
+      ActionLog.record('playlist.cover', detail: 'id=$id set');
+    } catch (e) {
+      ActionLog.record('playlist.cover', detail: 'id=$id set', error: e);
+      rethrow;
+    }
   }
 
   Future<void> clearPlaylistCover(int id) async {
-    await _db.updatePlaylistMeta(id: id, clearCover: true);
-    await reload();
+    try {
+      await _db.updatePlaylistMeta(id: id, clearCover: true);
+      await reload();
+      ActionLog.record('playlist.cover', detail: 'id=$id clear');
+    } catch (e) {
+      ActionLog.record('playlist.cover', detail: 'id=$id clear', error: e);
+      rethrow;
+    }
   }
 
   /// Custom artist photo, or null to fall back to album art.
@@ -1763,18 +1820,43 @@ class LibraryService extends ChangeNotifier {
     bool manual = true,
     bool notify = true,
   }) async {
-    await _paths.ensureDirectories();
-    final hash =
-        sha1.convert(utf8.encode(artistName.trim().toLowerCase())).toString();
-    final file = File(p.join(_paths.artistsDir, '$hash.jpg'));
-    await file.writeAsBytes(bytes, flush: true);
-    await _settings.setArtistPhotoPath(artistName, file.path, manual: manual);
-    if (notify) notifyListeners();
+    try {
+      await _paths.ensureDirectories();
+      final hash = sha1
+          .convert(utf8.encode(artistName.trim().toLowerCase()))
+          .toString();
+      final file = File(p.join(_paths.artistsDir, '$hash.jpg'));
+      await file.writeAsBytes(bytes, flush: true);
+      await _settings.setArtistPhotoPath(artistName, file.path, manual: manual);
+      if (notify) notifyListeners();
+      ActionLog.record(
+        'artist.photo.set',
+        subject: 'artist=$artistName',
+        detail: manual ? 'manual=true' : 'manual=false',
+      );
+    } catch (e) {
+      ActionLog.record(
+        'artist.photo.set',
+        subject: 'artist=$artistName',
+        error: e,
+      );
+      rethrow;
+    }
   }
 
   Future<void> clearArtistPhoto(String artistName) async {
-    await _settings.setArtistPhotoPath(artistName, null);
-    notifyListeners();
+    try {
+      await _settings.setArtistPhotoPath(artistName, null);
+      notifyListeners();
+      ActionLog.record('artist.photo.clear', subject: 'artist=$artistName');
+    } catch (e) {
+      ActionLog.record(
+        'artist.photo.clear',
+        subject: 'artist=$artistName',
+        error: e,
+      );
+      rethrow;
+    }
   }
 
   String? releaseCoverTrackKey(ArtistRelease release) {
@@ -1799,8 +1881,26 @@ class LibraryService extends ChangeNotifier {
   }
 
   Future<void> setReleaseCover(ArtistRelease release, String trackKey) async {
-    await _settings.setReleaseCoverTrackKey(releaseCoverKey(release), trackKey);
-    notifyListeners();
+    try {
+      await _settings.setReleaseCoverTrackKey(
+        releaseCoverKey(release),
+        trackKey,
+      );
+      _calendarCoverCache?.remove(releaseCoverKey(release));
+      notifyListeners();
+      ActionLog.record(
+        'release.cover.set',
+        subject: 'release=${release.title}',
+        detail: 'trackKey=$trackKey',
+      );
+    } catch (e) {
+      ActionLog.record(
+        'release.cover.set',
+        subject: 'release=${release.title}',
+        error: e,
+      );
+      rethrow;
+    }
   }
 
   /// Merge [from] into [into] in the library index (MP3 tags are not rewritten).
@@ -1813,10 +1913,16 @@ class LibraryService extends ChangeNotifier {
     if (a.isEmpty || b.isEmpty) return;
     if (a.toLowerCase() == b.toLowerCase()) return;
 
-    await _db.upsertArtistAlias(fromDisplay: b, toDisplay: a);
-    await _sync?.enqueueArtistAlias(fromDisplay: b, toDisplay: a);
-    await _movePersonPhoto(from: b, into: a);
-    await reload();
+    try {
+      await _db.upsertArtistAlias(fromDisplay: b, toDisplay: a);
+      await _sync?.enqueueArtistAlias(fromDisplay: b, toDisplay: a);
+      await _movePersonPhoto(from: b, into: a);
+      await reload();
+      ActionLog.record('artists.merge', detail: 'from=$b into=$a');
+    } catch (e) {
+      ActionLog.record('artists.merge', detail: 'from=$b into=$a', error: e);
+      rethrow;
+    }
   }
 
   /// Merge [from] into [into] on the producer card. MP3 tags stay as written.
@@ -1829,10 +1935,16 @@ class LibraryService extends ChangeNotifier {
     if (a.isEmpty || b.isEmpty) return;
     if (a.toLowerCase() == b.toLowerCase()) return;
 
-    await _db.upsertProducerAlias(fromDisplay: b, toDisplay: a);
-    await _sync?.enqueueProducerAlias(fromDisplay: b, toDisplay: a);
-    await _movePersonPhoto(from: b, into: a);
-    await reload();
+    try {
+      await _db.upsertProducerAlias(fromDisplay: b, toDisplay: a);
+      await _sync?.enqueueProducerAlias(fromDisplay: b, toDisplay: a);
+      await _movePersonPhoto(from: b, into: a);
+      await reload();
+      ActionLog.record('producers.merge', detail: 'from=$b into=$a');
+    } catch (e) {
+      ActionLog.record('producers.merge', detail: 'from=$b into=$a', error: e);
+      rethrow;
+    }
   }
 
   Future<void> _movePersonPhoto({
@@ -1899,9 +2011,7 @@ class LibraryService extends ChangeNotifier {
       final cover = playlist.coverPath;
       if (cover != null && cover.isNotEmpty) continue;
       final keys = await _db.getPlaylistTrackKeys(playlist.id);
-      final covers = [
-        for (final key in keys) byKey[key]?.coverPath,
-      ];
+      final covers = [for (final key in keys) byKey[key]?.coverPath];
       final known = _coverSetSig(covers);
       final previous = _mosaicCache[playlist.id];
       if (!known.contains('?') &&
@@ -2018,28 +2128,58 @@ class LibraryService extends ChangeNotifier {
     if (pl.isCloud && pl.trackCount >= Playlist.cloudTrackLimit) {
       return addLimit;
     }
-    final added = await _db.addTrackToPlaylist(playlistId, trackKey);
-    if (!added) return addAlready;
-    if (!pl.isCloud) {
-      await _sync?.enqueuePlaylistChange(playlistId);
-    } else {
-      _sync?.markCloudPlaylistDirty();
+    try {
+      final added = await _db.addTrackToPlaylist(playlistId, trackKey);
+      if (!added) return addAlready;
+      if (!pl.isCloud) {
+        await _sync?.enqueuePlaylistChange(playlistId);
+      } else {
+        _sync?.markCloudPlaylistDirty();
+      }
+      _bumpPlaylistCount(playlistId, 1);
+      _finishPlaylistMutation(touchedPlaylistIds: {playlistId});
+      ActionLog.record(
+        'playlist.add',
+        subject: _trackSubject(_rawTrackByKey(trackKey)) ?? 'key=$trackKey',
+        detail: 'playlist=${pl.name} id=$playlistId',
+      );
+      return addOk;
+    } catch (e) {
+      ActionLog.record(
+        'playlist.add',
+        subject: 'key=$trackKey',
+        detail: 'id=$playlistId',
+        error: e,
+      );
+      rethrow;
     }
-    _bumpPlaylistCount(playlistId, 1);
-    _finishPlaylistMutation(touchedPlaylistIds: {playlistId});
-    return addOk;
   }
 
   Future<void> removeFromPlaylist(int playlistId, String trackKey) async {
     final pl = playlistById(playlistId);
-    await _db.removeFromPlaylist(playlistId, trackKey);
-    if (pl != null && pl.isCloud) {
-      _sync?.markCloudPlaylistDirty();
-    } else {
-      await _sync?.enqueuePlaylistChange(playlistId);
+    try {
+      await _db.removeFromPlaylist(playlistId, trackKey);
+      if (pl != null && pl.isCloud) {
+        _sync?.markCloudPlaylistDirty();
+      } else {
+        await _sync?.enqueuePlaylistChange(playlistId);
+      }
+      _bumpPlaylistCount(playlistId, -1);
+      _finishPlaylistMutation(touchedPlaylistIds: {playlistId});
+      ActionLog.record(
+        'playlist.remove',
+        subject: _trackSubject(_rawTrackByKey(trackKey)) ?? 'key=$trackKey',
+        detail: 'playlist=${pl?.name ?? playlistId} id=$playlistId',
+      );
+    } catch (e) {
+      ActionLog.record(
+        'playlist.remove',
+        subject: 'key=$trackKey',
+        detail: 'id=$playlistId',
+        error: e,
+      );
+      rethrow;
     }
-    _bumpPlaylistCount(playlistId, -1);
-    _finishPlaylistMutation(touchedPlaylistIds: {playlistId});
   }
 
   Playlist? get cloudPlaylist {
@@ -2051,9 +2191,15 @@ class LibraryService extends ChangeNotifier {
   }
 
   Future<void> clearPlayCounts() async {
-    await _db.clearPlayEvents();
-    await _settings.replaceChartSnapshots(const {});
-    notifyListeners();
+    try {
+      await _db.clearPlayEvents();
+      await _settings.replaceChartSnapshots(const {});
+      notifyListeners();
+      ActionLog.record('plays.reset');
+    } catch (e) {
+      ActionLog.record('plays.reset', error: e);
+      rethrow;
+    }
   }
 
   Future<BackupResult> exportAppData(String destPath) {
@@ -2067,20 +2213,43 @@ class LibraryService extends ChangeNotifier {
     return result;
   }
 
-  Future<ArtistPhotosPackResult> exportArtistPhotosPack(String destPath) {
-    return ArtistPhotosPack(
-      paths: _paths,
-      settings: _settings,
-    ).exportToFile(destPath);
+  Future<ArtistPhotosPackResult> exportArtistPhotosPack(String destPath) async {
+    try {
+      final result = await ArtistPhotosPack(
+        paths: _paths,
+        settings: _settings,
+      ).exportToFile(destPath);
+      ActionLog.record('export.artist_photos', detail: 'path=$destPath');
+      return result;
+    } catch (e) {
+      ActionLog.record(
+        'export.artist_photos',
+        detail: 'path=$destPath',
+        error: e,
+      );
+      rethrow;
+    }
   }
 
-  Future<ArtistPhotosPackResult> importArtistPhotosPack(String sourcePath) async {
-    final result = await ArtistPhotosPack(
-      paths: _paths,
-      settings: _settings,
-    ).importFromFile(sourcePath);
-    notifyPhotosChanged();
-    return result;
+  Future<ArtistPhotosPackResult> importArtistPhotosPack(
+    String sourcePath,
+  ) async {
+    try {
+      final result = await ArtistPhotosPack(
+        paths: _paths,
+        settings: _settings,
+      ).importFromFile(sourcePath);
+      notifyPhotosChanged();
+      ActionLog.record('import.artist_photos', detail: 'path=$sourcePath');
+      return result;
+    } catch (e) {
+      ActionLog.record(
+        'import.artist_photos',
+        detail: 'path=$sourcePath',
+        error: e,
+      );
+      rethrow;
+    }
   }
 }
 

@@ -30,10 +30,8 @@ Future<void> openAlbumForTrack(BuildContext context, Track track) async {
   if (!context.mounted) return;
   await Navigator.of(context).push(
     MaterialPageRoute(
-      builder: (_) => ReleaseDetailScreen(
-        release: release,
-        primaryArtist: primary,
-      ),
+      builder: (_) =>
+          ReleaseDetailScreen(release: release, primaryArtist: primary),
     ),
   );
 }
@@ -116,9 +114,11 @@ Future<void> openArtistPage(
   final cardName = producer
       ? library.producerCardName(artistName)
       : library.artistCardName(artistName);
-  final byArtist =
-      producer ? library.tracksByProducer() : library.tracksByArtist();
-  final tracks = byArtist[cardName] ??
+  final byArtist = producer
+      ? library.tracksByProducer()
+      : library.tracksByArtist();
+  final tracks =
+      byArtist[cardName] ??
       byArtist.entries
           .where((e) => e.key.toLowerCase() == cardName.toLowerCase())
           .map((e) => e.value)

@@ -37,8 +37,7 @@ class Playlist {
       'Удаление из плейлиста не удаляет трек из библиотеки.';
   static const verifiedDescription =
       'Треки, отмеченные как проверенные в редакторе метаданных.';
-  static const unverifiedDescription =
-      'Треки без отметки «Проверенный».';
+  static const unverifiedDescription = 'Треки без отметки «Проверенный».';
   static const missingMetadataDescription =
       'Нет обложки, названия, артиста, альбома, артиста альбома, года, номера, числа треков или диска.';
   static const missingProducerDescription = 'Нет продюсера.';
@@ -54,6 +53,7 @@ class Playlist {
   static const cloudTrackLimit = 100;
 
   final int id;
+
   /// Stable id for Drive sync (not the local INTEGER primary key).
   final String uuid;
   final String name;
@@ -62,6 +62,7 @@ class Playlist {
   final String? description;
   final String? coverPath;
   final int trackCount;
+
   /// Non-null for built-in playlists (e.g. [kindTrash], [kindNew]).
   final String? systemKind;
   final DateTime? deletedAt;

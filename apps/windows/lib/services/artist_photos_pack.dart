@@ -39,10 +39,10 @@ class _PhotoEntry {
   final int updatedAtMs;
 
   Map<String, Object?> toJson() => {
-        'file': file,
-        'manual': manual,
-        'updatedAt': updatedAtMs,
-      };
+    'file': file,
+    'manual': manual,
+    'updatedAt': updatedAtMs,
+  };
 
   static _PhotoEntry? tryParse(Object? raw) {
     if (raw is! Map) return null;
@@ -53,8 +53,8 @@ class _PhotoEntry {
     final updatedAtMs = updated is int
         ? updated
         : updated is num
-            ? updated.toInt()
-            : int.tryParse('$updated') ?? 0;
+        ? updated.toInt()
+        : int.tryParse('$updated') ?? 0;
     return _PhotoEntry(
       file: file,
       manual: map['manual'] == true,
@@ -65,10 +65,7 @@ class _PhotoEntry {
 
 /// Manual ZIP pack of artist portraits (`fm_artist_photos.json` + JPGs).
 class ArtistPhotosPack {
-  ArtistPhotosPack({
-    required this._paths,
-    required this._settings,
-  });
+  ArtistPhotosPack({required this._paths, required this._settings});
 
   static const manifestName = 'fm_artist_photos.json';
   static const photosDir = 'artist_photos';
@@ -94,7 +91,8 @@ class ArtistPhotosPack {
       archive.addFile(ArchiveFile(rel, bytes.length, bytes));
 
       final manual = _settings.isArtistPhotoManual(key);
-      final updated = _settings.artistPhotoUpdatedAtMs(key) ??
+      final updated =
+          _settings.artistPhotoUpdatedAtMs(key) ??
           (await src.lastModified()).toUtc().millisecondsSinceEpoch;
       photos[key] = _PhotoEntry(
         file: rel,
@@ -180,7 +178,8 @@ class ArtistPhotosPack {
       }
 
       final localManual = _settings.isArtistPhotoManual(key);
-      final localUpdated = _settings.artistPhotoUpdatedAtMs(key) ??
+      final localUpdated =
+          _settings.artistPhotoUpdatedAtMs(key) ??
           (await localFile.lastModified()).toUtc().millisecondsSinceEpoch;
       final takePack = _shouldTakePack(
         localManual: localManual,

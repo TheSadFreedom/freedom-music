@@ -114,9 +114,11 @@ void main() {
 
     ArtistReleaseGroups groupsFor(String name) {
       return groupArtistReleases(
-        artistTracks: tracks.where((t) => t.artists.any(
-          (artist) => artist.toLowerCase() == name,
-        )).toList(),
+        artistTracks: tracks
+            .where(
+              (t) => t.artists.any((artist) => artist.toLowerCase() == name),
+            )
+            .toList(),
         libraryTracks: tracks,
         isThisArtist: (artist) => artist.toLowerCase() == name,
         cardName: (artist) => artist,
@@ -132,7 +134,11 @@ void main() {
     expect(guest.albums, isEmpty);
     expect(guest.singles, isEmpty);
     expect(guest.appearances.single.credit, 'aikko, katanacss, INSPACE');
-    expect(guest.appearances.single.tracks.map((t) => t.trackKey), ['1', '8', '9']);
+    expect(guest.appearances.single.tracks.map((t) => t.trackKey), [
+      '1',
+      '8',
+      '9',
+    ]);
 
     final partner = groupsFor('katanacss');
     expect(partner.appearances, isEmpty);
@@ -141,7 +147,13 @@ void main() {
 
   test('without an album artist, guests still see the full release', () {
     final tracks = [
-      _track(key: '1', title: 'A', artist: 'aikko', album: 'бэкрумс', number: 1),
+      _track(
+        key: '1',
+        title: 'A',
+        artist: 'aikko',
+        album: 'бэкрумс',
+        number: 1,
+      ),
       _track(
         key: '2',
         title: 'B',
@@ -149,7 +161,13 @@ void main() {
         album: 'бэкрумс',
         number: 2,
       ),
-      _track(key: '3', title: 'C', artist: 'aikko', album: 'бэкрумс', number: 3),
+      _track(
+        key: '3',
+        title: 'C',
+        artist: 'aikko',
+        album: 'бэкрумс',
+        number: 3,
+      ),
     ];
     final guest = groupArtistReleases(
       artistTracks: [tracks[1]],
@@ -164,7 +182,13 @@ void main() {
 
   test('artistHasOwnReleases is false for appearance-only guests', () {
     final tracks = [
-      _track(key: '1', title: 'A', artist: 'aikko', album: 'бэкрумс', number: 1),
+      _track(
+        key: '1',
+        title: 'A',
+        artist: 'aikko',
+        album: 'бэкрумс',
+        number: 1,
+      ),
       _track(
         key: '2',
         title: 'B',
@@ -172,7 +196,13 @@ void main() {
         album: 'бэкрумс',
         number: 2,
       ),
-      _track(key: '3', title: 'C', artist: 'aikko', album: 'бэкрумс', number: 3),
+      _track(
+        key: '3',
+        title: 'C',
+        artist: 'aikko',
+        album: 'бэкрумс',
+        number: 3,
+      ),
     ];
     expect(
       artistHasOwnReleases(
@@ -230,8 +260,20 @@ void main() {
         album: 'бэкрумс',
         number: 2,
       ),
-      _track(key: '1', title: 'A', artist: 'aikko', album: 'бэкрумс', number: 1),
-      _track(key: '3', title: 'C', artist: 'aikko', album: 'бэкрумс', number: 3),
+      _track(
+        key: '1',
+        title: 'A',
+        artist: 'aikko',
+        album: 'бэкрумс',
+        number: 1,
+      ),
+      _track(
+        key: '3',
+        title: 'C',
+        artist: 'aikko',
+        album: 'бэкрумс',
+        number: 3,
+      ),
     ];
     final keys = computeArtistsWithOwnReleaseKeys(
       tracks,
@@ -307,10 +349,7 @@ void main() {
         ),
       ],
     );
-    expect(
-      releaseAlbumArtists(release),
-      ['aikko', 'katanacss', 'INSPACE'],
-    );
+    expect(releaseAlbumArtists(release), ['aikko', 'katanacss', 'INSPACE']);
   });
 
   test('track total tag chooses single, EP, or album', () {
@@ -334,13 +373,7 @@ void main() {
     );
     expect(
       releaseKindForTracks([
-        _track(
-          key: 'e',
-          title: 'T',
-          artist: 'a',
-          album: 'Мини',
-          trackTotal: 5,
-        ),
+        _track(key: 'e', title: 'T', artist: 'a', album: 'Мини', trackTotal: 5),
       ]),
       ReleaseKind.ep,
     );
@@ -410,67 +443,59 @@ void main() {
 
   test('calendar groups every release by year', () {
     String card(String name) => name;
-    final sections = buildReleaseCalendar(
-      [
-        _track(
-          key: 'a1',
-          title: 'Первый',
-          artist: 'A',
-          album: 'Альбом',
-          albumArtist: 'A',
-          year: 2020,
-          trackTotal: 10,
-        ),
-        _track(
-          key: 'a2',
-          title: 'Второй',
-          artist: 'A',
-          album: 'Альбом',
-          albumArtist: 'A',
-          year: 2020,
-          trackTotal: 10,
-        ),
-        _track(
-          key: 'b',
-          title: 'Чужой',
-          artist: 'B',
-          album: 'Альбом',
-          albumArtist: 'B',
-          year: 2024,
-          trackTotal: 10,
-        ),
-        _track(
-          key: 'b2',
-          title: 'Ещё трек',
-          artist: 'B',
-          album: 'Альбом',
-          albumArtist: 'B',
-          year: 2024,
-          trackTotal: 10,
-        ),
-        _track(
-          key: 's0',
-          title: 'Ааа',
-          artist: 'A',
-          album: 'Unknown',
-          year: 2024,
-        ),
-        _track(
-          key: 's1',
-          title: 'Сингл',
-          artist: 'A',
-          album: 'Unknown',
-          year: 2024,
-        ),
-        _track(
-          key: 's2',
-          title: 'Ещё',
-          artist: 'A',
-          album: '',
-        ),
-      ],
-      cardName: card,
-    );
+    final sections = buildReleaseCalendar([
+      _track(
+        key: 'a1',
+        title: 'Первый',
+        artist: 'A',
+        album: 'Альбом',
+        albumArtist: 'A',
+        year: 2020,
+        trackTotal: 10,
+      ),
+      _track(
+        key: 'a2',
+        title: 'Второй',
+        artist: 'A',
+        album: 'Альбом',
+        albumArtist: 'A',
+        year: 2020,
+        trackTotal: 10,
+      ),
+      _track(
+        key: 'b',
+        title: 'Чужой',
+        artist: 'B',
+        album: 'Альбом',
+        albumArtist: 'B',
+        year: 2024,
+        trackTotal: 10,
+      ),
+      _track(
+        key: 'b2',
+        title: 'Ещё трек',
+        artist: 'B',
+        album: 'Альбом',
+        albumArtist: 'B',
+        year: 2024,
+        trackTotal: 10,
+      ),
+      _track(
+        key: 's0',
+        title: 'Ааа',
+        artist: 'A',
+        album: 'Unknown',
+        year: 2024,
+      ),
+      _track(
+        key: 's1',
+        title: 'Сингл',
+        artist: 'A',
+        album: 'Unknown',
+        year: 2024,
+      ),
+      _track(key: 's2', title: 'Ещё', artist: 'A', album: ''),
+    ], cardName: card);
 
     expect(sections.map((section) => section.year), [2024, 2020, null]);
     final newest = sections.first.releases;
