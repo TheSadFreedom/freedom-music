@@ -19,6 +19,7 @@ import '../new_releases/watchlist_store.dart';
 import '../services/action_log.dart';
 import '../services/library_service.dart';
 import '../services/player_service.dart';
+import '../sync/sync_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/image_pick.dart';
 import '../utils/playlist_actions.dart';
@@ -93,6 +94,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
     if (store == null) return;
     await store.save(next);
     if (!mounted) return;
+    context.read<SyncService>().markArtistLinksDirty();
     setState(() {
       _watchlist = next;
       _watchEntry = WatchlistStore.findByName(next, widget.artist);
@@ -122,6 +124,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
       youtubeMusicUrl:
           draft.youtubeMusicUrl.isEmpty ? null : draft.youtubeMusicUrl,
       clearYoutubeMusicUrl: draft.youtubeMusicUrl.isEmpty,
+      linksUpdatedAtMs: DateTime.now().toUtc().millisecondsSinceEpoch,
     );
     final next = WatchlistStore.upsert(_watchlist, updated);
     await _persistWatchlist(next);
@@ -153,8 +156,10 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
             spotifyUrl: current.spotifyUrl,
             youtubeMusicUrl: current.youtubeMusicUrl,
           );
+          final now = DateTime.now().toUtc().millisecondsSinceEpoch;
           current = current.copyWith(
             tracked: true,
+            linksUpdatedAtMs: now,
             source: release.source,
             releaseTitle: release.title,
             releaseType: release.typeLabel,
@@ -174,7 +179,10 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
               SnackBar(content: Text(formatReleaseError(e))),
             );
           }
-          current = current.copyWith(tracked: true);
+          current = current.copyWith(
+            tracked: true,
+            linksUpdatedAtMs: DateTime.now().toUtc().millisecondsSinceEpoch,
+          );
         } finally {
           fetch.close();
         }
@@ -190,7 +198,10 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
     }
 
     if (entry == null) return;
-    final updated = entry.copyWith(tracked: false);
+    final updated = entry.copyWith(
+      tracked: false,
+      linksUpdatedAtMs: DateTime.now().toUtc().millisecondsSinceEpoch,
+    );
     await _persistWatchlist(WatchlistStore.upsert(_watchlist, updated));
     ActionLog.record('artist.track.off', subject: 'artist=${widget.artist}');
   }

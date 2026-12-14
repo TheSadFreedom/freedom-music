@@ -32,6 +32,7 @@ class SettingsService extends ChangeNotifier {
   static const _syncPlaysKey = 'sync_plays';
   static const _syncAliasesKey = 'sync_aliases';
   static const _syncPlaylistsKey = 'sync_playlists';
+  static const _syncArtistLinksKey = 'sync_artist_links';
   static const _syncCloudPlaylistKey = 'sync_cloud_playlist';
   static const _showVerifiedBadgesKey = 'show_verified_badges';
   static Future<SettingsService> create() async {
@@ -104,6 +105,15 @@ class SettingsService extends ChangeNotifier {
     await _prefs.setBool(_syncPlaylistsKey, value);
     notifyListeners();
     ActionLog.record('settings.sync_playlists', detail: 'value=$value');
+  }
+
+  /// Yandex sync: artist streaming links (ЯМ / Spotify / YTM) + tracked.
+  bool get syncArtistLinks => _prefs.getBool(_syncArtistLinksKey) ?? true;
+
+  Future<void> setSyncArtistLinks(bool value) async {
+    await _prefs.setBool(_syncArtistLinksKey, value);
+    notifyListeners();
+    ActionLog.record('settings.sync_artist_links', detail: 'value=$value');
   }
 
   /// Yandex sync + UI for system «Облако» playlist.

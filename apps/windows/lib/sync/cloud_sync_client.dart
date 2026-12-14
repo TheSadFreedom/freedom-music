@@ -15,6 +15,7 @@ abstract class CloudSyncClient {
   static const playsPrefix = 'fm_plays_';
   static const metaName = 'fm_sync_meta.json';
   static const cloudPlaylistManifest = 'fm_cloud_playlist.json';
+  static const artistLinksName = 'fm_artist_links.json';
   static const cloudTracksDir = 'cloud_tracks';
 
   Future<List<CloudSyncFile>> listEventChunks();

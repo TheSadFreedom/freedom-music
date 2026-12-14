@@ -32,6 +32,7 @@ class WatchedArtist {
     this.spotifyUrl,
     this.youtubeMusicUrl,
     this.tracked = true,
+    this.linksUpdatedAtMs = 0,
     required this.source,
     required this.releaseTitle,
     required this.releaseType,
@@ -54,6 +55,9 @@ class WatchedArtist {
 
   /// When false, kept for links only — not refreshed / not in Новинки list.
   final bool tracked;
+
+  /// UTC millis of last links/tracked edit (for cloud LWW merge).
+  final int linksUpdatedAtMs;
 
   /// Source of the currently shown (newest) release.
   final ReleaseSource source;
@@ -83,6 +87,7 @@ class WatchedArtist {
     String? youtubeMusicUrl,
     bool clearYoutubeMusicUrl = false,
     bool? tracked,
+    int? linksUpdatedAtMs,
     ReleaseSource? source,
     String? releaseTitle,
     String? releaseType,
@@ -102,6 +107,7 @@ class WatchedArtist {
           ? null
           : (youtubeMusicUrl ?? this.youtubeMusicUrl),
       tracked: tracked ?? this.tracked,
+      linksUpdatedAtMs: linksUpdatedAtMs ?? this.linksUpdatedAtMs,
       source: source ?? this.source,
       releaseTitle: releaseTitle ?? this.releaseTitle,
       releaseType: releaseType ?? this.releaseType,
@@ -146,6 +152,7 @@ class WatchedArtist {
       spotifyUrl: migratedSpotify,
       youtubeMusicUrl: migratedYtm,
       tracked: tracked,
+      linksUpdatedAtMs: _asInt(json['linksUpdatedAtMs']),
       source: source,
       releaseTitle: '${json['releaseTitle'] ?? ''}',
       releaseType: '${json['releaseType'] ?? ''}',
@@ -164,6 +171,7 @@ class WatchedArtist {
     if (spotifyUrl != null) 'spotifyUrl': spotifyUrl,
     if (youtubeMusicUrl != null) 'youtubeMusicUrl': youtubeMusicUrl,
     'tracked': tracked,
+    if (linksUpdatedAtMs > 0) 'linksUpdatedAtMs': linksUpdatedAtMs,
     'source': source.id,
     'releaseTitle': releaseTitle,
     'releaseType': releaseType,
@@ -181,6 +189,7 @@ class WatchedArtist {
     String? spotifyUrl,
     String? youtubeMusicUrl,
     bool tracked = false,
+    int? linksUpdatedAtMs,
   }) {
     return WatchedArtist(
       id: newId(),
@@ -189,6 +198,8 @@ class WatchedArtist {
       spotifyUrl: _nullable(spotifyUrl ?? ''),
       youtubeMusicUrl: _nullable(youtubeMusicUrl ?? ''),
       tracked: tracked,
+      linksUpdatedAtMs:
+          linksUpdatedAtMs ?? DateTime.now().toUtc().millisecondsSinceEpoch,
       source: ReleaseSource.yandex,
       releaseTitle: '',
       releaseType: '',

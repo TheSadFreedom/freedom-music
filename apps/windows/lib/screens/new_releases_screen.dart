@@ -11,6 +11,7 @@ import '../new_releases/source_icons.dart';
 import '../new_releases/watchlist_store.dart';
 import '../services/action_log.dart';
 import '../services/library_service.dart';
+import '../sync/sync_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/pill_segmented.dart';
 
@@ -114,11 +115,14 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
     }
   }
 
-  Future<void> _persist() async {
+  Future<void> _persist({bool markSync = true}) async {
     final store = _store;
     if (store == null) return;
     // Avoid a self-triggered reload mid refresh/remove.
     await store.save(_artists, notify: false);
+    if (markSync && mounted) {
+      context.read<SyncService>().markArtistLinksDirty();
+    }
   }
 
   List<WatchedArtist> _sorted(List<WatchedArtist> list) {
@@ -240,6 +244,7 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
             ? release.artistUrl
             : (yt.isEmpty ? null : yt),
         tracked: true,
+        linksUpdatedAtMs: DateTime.now().toUtc().millisecondsSinceEpoch,
         source: release.source,
         releaseTitle: release.title,
         releaseType: release.typeLabel,
@@ -301,32 +306,41 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
           if (entry != null) entry.key: entry.value,
       };
       final now = DateTime.now().millisecondsSinceEpoch;
-      final next = _sorted([
-        for (final a in _artists)
-          if (a.tracked && updates.containsKey(a.id))
-            a.copyWith(
-              source: updates[a.id]!.source,
-              releaseTitle: updates[a.id]!.title,
-              releaseType: updates[a.id]!.typeLabel,
-              releaseDate: updates[a.id]!.dateLabel,
-              releaseDateMs: updates[a.id]!.releaseDateMs,
-              coverUrl: updates[a.id]!.coverUrl,
-              fetchedAtMs: now,
-              releaseUrl: updates[a.id]!.releaseUrl,
-              // Cache resolved YTM channel so @handle is not re-fetched.
-              youtubeMusicUrl:
-                  updates[a.id]!.source == ReleaseSource.youtubeMusic
-                  ? updates[a.id]!.artistUrl
-                  : null,
-            )
-          else
-            a,
-      ]);
+      final linksNow = DateTime.now().toUtc().millisecondsSinceEpoch;
+      var linksChanged = false;
+      final next = <WatchedArtist>[];
+      for (final a in _artists) {
+        final release = a.tracked ? updates[a.id] : null;
+        if (release == null) {
+          next.add(a);
+          continue;
+        }
+        final resolvedYtm = release.source == ReleaseSource.youtubeMusic
+            ? release.artistUrl
+            : a.youtubeMusicUrl;
+        final ytmChanged = resolvedYtm != a.youtubeMusicUrl;
+        if (ytmChanged) linksChanged = true;
+        next.add(
+          a.copyWith(
+            source: release.source,
+            releaseTitle: release.title,
+            releaseType: release.typeLabel,
+            releaseDate: release.dateLabel,
+            releaseDateMs: release.releaseDateMs,
+            coverUrl: release.coverUrl,
+            fetchedAtMs: now,
+            releaseUrl: release.releaseUrl,
+            // Cache resolved YTM channel so @handle is not re-fetched.
+            youtubeMusicUrl: resolvedYtm,
+            linksUpdatedAtMs: ytmChanged ? linksNow : null,
+          ),
+        );
+      }
       setState(() {
-        _artists = next;
+        _artists = _sorted(next);
         _status = silent ? null : 'Обновлено';
       });
-      await _persist();
+      await _persist(markSync: linksChanged);
       if (gen != _refreshGen) return;
       ActionLog.record(
         'new_releases.refresh',
@@ -358,9 +372,13 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
       _busy = false;
       _status = null;
       // Untrack — keep links for the artist card; hide from Новинки.
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
       _artists = [
         for (final a in _artists)
-          if (a.id == artist.id) a.copyWith(tracked: false) else a,
+          if (a.id == artist.id)
+            a.copyWith(tracked: false, linksUpdatedAtMs: now)
+          else
+            a,
       ];
     });
     await _persist();

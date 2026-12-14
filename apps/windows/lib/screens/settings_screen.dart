@@ -502,6 +502,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onChanged: busy ? null : settings.setSyncPlaylists,
                     ),
                     _SettingSwitch(
+                      title: 'Ссылки артистов',
+                      subtitle:
+                          'ЯМ / Spotify / YouTube Music и отслеживание в Новинках.',
+                      value: context.select<SettingsService, bool>(
+                        (s) => s.syncArtistLinks,
+                      ),
+                      onChanged: busy ? null : settings.setSyncArtistLinks,
+                    ),
+                    _SettingSwitch(
                       title: 'Плейлист «Облако»',
                       subtitle:
                           'До 100 треков на Диске. Выкл. — скрыть из списка.',
