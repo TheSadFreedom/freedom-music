@@ -25,11 +25,7 @@ typedef SyncProgress = void Function(String message);
 
 /// Upload local outbox chunks and merge remote Drive events into SQLite.
 class SyncEngine {
-  SyncEngine({
-    required AppDatabase db,
-    required SettingsService settings,
-  })  : _db = db,
-        _settings = settings;
+  SyncEngine({required this._db, required this._settings});
 
   final AppDatabase _db;
   final SettingsService _settings;
@@ -122,7 +118,7 @@ class SyncEngine {
       downloaded++;
       final events = <SyncEvent>[
         for (final line in const LineSplitter().convert(text))
-          if (SyncEvent.tryParseLine(line) case final e?) e,
+          ?SyncEvent.tryParseLine(line),
       ];
       final n = await _applyEvents(events, progress: progress);
       applied += n;
@@ -132,10 +128,7 @@ class SyncEngine {
     var countsMerged = 0;
     if (_settings.syncPlays) {
       progress('Слияние счётчиков прослушиваний…');
-      countsMerged = await _pullPlayCountsSnapshots(
-        drive,
-        progress: progress,
-      );
+      countsMerged = await _pullPlayCountsSnapshots(drive, progress: progress);
       applied += countsMerged;
     }
 
@@ -279,7 +272,8 @@ class SyncEngine {
               'title': id.title,
               if (id.album != null && id.album!.trim().isNotEmpty)
                 'album': id.album,
-              if (id.note != null && id.note!.trim().isNotEmpty) 'note': id.note,
+              if (id.note != null && id.note!.trim().isNotEmpty)
+                'note': id.note,
             },
           },
         ),
@@ -389,8 +383,7 @@ class SyncEngine {
       if (playBatch.isEmpty) return;
       progress?.call('Применение прослушиваний (${playBatch.length})…');
       final pairs = [
-        for (final e in playBatch)
-          (trackKey: e.trackKey, playedAt: e.playedAt),
+        for (final e in playBatch) (trackKey: e.trackKey, playedAt: e.playedAt),
       ];
       final existing = await _db.playEventKeysAmong(pairs);
       final toInsert = <({String trackKey, int playedAt})>[
@@ -447,10 +440,7 @@ class SyncEngine {
       type == SyncEvent.producerAlias ||
       type == SyncEvent.settingsFlags;
 
-  Future<bool> _applyOther(
-    SyncEvent event, {
-    SyncProgress? progress,
-  }) async {
+  Future<bool> _applyOther(SyncEvent event, {SyncProgress? progress}) async {
     switch (event.type) {
       case SyncEvent.playlistUpsert:
         return _db.applyPlaylistUpsertPayload(event.payload);
@@ -557,7 +547,10 @@ class SyncEngine {
       final soft = _softIdentityKey(artist, title);
       final candidates = _byArtistTitle?[soft];
       if (candidates != null) {
-        final local = [for (final k in candidates) if (isLocal(k)) k];
+        final local = [
+          for (final k in candidates)
+            if (isLocal(k)) k,
+        ];
         if (local.isNotEmpty) {
           if (local.length == 1) return local.first;
           final want = buildTrackKey(
@@ -567,7 +560,11 @@ class SyncEngine {
             note: note,
           );
           if (local.contains(want)) return want;
-          final blank = buildTrackKey(artist: artist, title: title, album: album);
+          final blank = buildTrackKey(
+            artist: artist,
+            title: title,
+            album: album,
+          );
           if (local.contains(blank)) return blank;
           return local.first;
         }
@@ -639,14 +636,18 @@ class SyncEngine {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is List) {
-        return {for (final e in decoded) if (e is String) e};
+        return {
+          for (final e in decoded)
+            if (e is String) e,
+        };
       }
     } catch (_) {}
     return {};
   }
 
   Future<void> _markChunkSeen(String name) async {
-    final seen = await _seenChunks()..add(name);
+    final seen = await _seenChunks()
+      ..add(name);
     await _db.setSyncMeta(_seenChunksKey, jsonEncode(seen.toList()..sort()));
   }
 }

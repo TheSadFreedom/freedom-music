@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../data/database.dart';
 import '../data/track_key.dart';
 import '../models/track.dart';
+import '../services/action_log.dart';
 import '../services/library_service.dart';
 import '../services/settings_service.dart';
 import 'cloud_auth_session.dart';
@@ -21,10 +22,10 @@ class SyncService extends ChangeNotifier {
     required AppDatabase db,
     required SettingsService settings,
     String? authStorageDir,
-  })  : _db = db,
-        _settings = settings,
-        _engine = SyncEngine(db: db, settings: settings),
-        _auth = YandexDiskAuth(storageDir: authStorageDir);
+  }) : _db = db,
+       _settings = settings,
+       _engine = SyncEngine(db: db, settings: settings),
+       _auth = YandexDiskAuth(storageDir: authStorageDir);
 
   final AppDatabase _db;
   final SettingsService _settings;
@@ -60,6 +61,7 @@ class SyncService extends ChangeNotifier {
   bool get busy => _busy;
   bool get isSignedIn => _session != null || _auth.isSignedIn;
   bool get hasCloudAccess => _session != null;
+
   /// Deprecated alias for UI that still checks Drive naming.
   bool get hasDriveAccess => hasCloudAccess;
   bool get needsDriveConsent => false;
@@ -76,9 +78,7 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> signIn({
-    Future<String?> Function()? promptYandexCode,
-  }) async {
+  Future<void> signIn({Future<String?> Function()? promptYandexCode}) async {
     _busy = true;
     _message = 'Вход в Яндекс…';
     notifyListeners();
@@ -90,6 +90,7 @@ class SyncService extends ChangeNotifier {
       final session = await _auth.signIn(promptCode: prompt);
       _session = session;
       _message = 'Вход выполнен: ${session.email}';
+      ActionLog.record('yandex.sign_in', detail: 'email=${session.email}');
     } catch (e) {
       final text = '$e';
       if (text.contains('canceled') ||
@@ -99,6 +100,7 @@ class SyncService extends ChangeNotifier {
       } else {
         _message = 'Ошибка входа: $e';
       }
+      ActionLog.record('yandex.sign_in', error: e);
       rethrow;
     } finally {
       _busy = false;
@@ -114,7 +116,13 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
     try {
       await _auth.signOut();
-    } catch (_) {}
+      ActionLog.record(
+        'yandex.sign_out',
+        detail: session?.email != null ? 'email=${session!.email}' : null,
+      );
+    } catch (e) {
+      ActionLog.record('yandex.sign_out', error: e);
+    }
     try {
       session?.client.close();
     } catch (_) {}
@@ -176,12 +184,8 @@ class SyncService extends ChangeNotifier {
       var cloudDown = 0;
       final library = _library;
       if (library != null && _settings.syncCloudPlaylist) {
-        final dirty =
-            _cloudDirty || await CloudPlaylistSync.isDirty(_db);
-        final cloudSync = CloudPlaylistSync(
-          db: _db,
-          paths: library.paths,
-        );
+        final dirty = _cloudDirty || await CloudPlaylistSync.isDirty(_db);
+        final cloudSync = CloudPlaylistSync(db: _db, paths: library.paths);
         final byKey = <String, Track>{
           for (final t in library.tracks) t.trackKey: t,
         };
@@ -220,7 +224,8 @@ class SyncService extends ChangeNotifier {
         'last_sync_at',
         _lastSyncAt!.toUtc().toIso8601String(),
       );
-      _libraryNeedsReload = _libraryNeedsReload ||
+      _libraryNeedsReload =
+          _libraryNeedsReload ||
           result.applied > 0 ||
           result.uploaded > 0 ||
           result.countsMerged > 0;
@@ -232,8 +237,16 @@ class SyncService extends ChangeNotifier {
           'применено ${result.applied}'
           '${result.countsMerged > 0 ? ', счётчики +${result.countsMerged}' : ''}'
           '$cloudPart';
+      ActionLog.record(
+        'yandex.sync',
+        detail:
+            'up=${result.uploaded} down=${result.downloaded} applied=${result.applied}'
+            '${cloudUp > 0 || cloudDown > 0 ? ' cloudUp=$cloudUp cloudDown=$cloudDown' : ''}'
+            '${interactive ? '' : ' auto=true'}',
+      );
     } catch (e) {
       _message = 'Ошибка синка: $e';
+      ActionLog.record('yandex.sync', error: e);
     } finally {
       _busy = false;
       notifyListeners();
@@ -252,7 +265,10 @@ class SyncService extends ChangeNotifier {
     });
   }
 
-  Future<void> enqueuePlaylistChange(int playlistId, {bool deleted = false}) async {
+  Future<void> enqueuePlaylistChange(
+    int playlistId, {
+    bool deleted = false,
+  }) async {
     final pl = await _db.getPlaylist(playlistId, includeDeleted: true);
     if (pl == null || pl.isSystem) return;
     final deviceId = await _db.getOrCreateDeviceId();
@@ -282,8 +298,7 @@ class SyncService extends ChangeNotifier {
           if (identity != null) ...{
             'artist': identity.artist,
             'title': identity.title,
-            if (identity.album != null &&
-                identity.album!.trim().isNotEmpty)
+            if (identity.album != null && identity.album!.trim().isNotEmpty)
               'album': identity.album,
             if (identity.note != null && identity.note!.trim().isNotEmpty)
               'note': identity.note,

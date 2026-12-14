@@ -24,12 +24,12 @@ class SyncEvent {
   static const settingsFlags = 'settings_flags';
 
   Map<String, Object?> toJson() => {
-        'id': id,
-        'deviceId': deviceId,
-        'at': at.toUtc().toIso8601String(),
-        'type': type,
-        'payload': payload,
-      };
+    'id': id,
+    'deviceId': deviceId,
+    'at': at.toUtc().toIso8601String(),
+    'type': type,
+    'payload': payload,
+  };
 
   factory SyncEvent.fromJson(Map<String, Object?> json) {
     final payloadRaw = json['payload'];
@@ -51,8 +51,6 @@ class SyncEvent {
     if (trimmed.isEmpty) return null;
     final decoded = jsonDecode(trimmed);
     if (decoded is! Map) return null;
-    return SyncEvent.fromJson(
-      decoded.map((k, v) => MapEntry(k.toString(), v)),
-    );
+    return SyncEvent.fromJson(decoded.map((k, v) => MapEntry(k.toString(), v)));
   }
 }

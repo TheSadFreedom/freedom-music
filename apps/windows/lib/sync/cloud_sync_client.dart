@@ -27,10 +27,7 @@ abstract class CloudSyncClient {
 
   Future<void> uploadMeta(Map<String, Object?> meta);
 
-  Future<void> uploadEventChunk({
-    required String name,
-    required String jsonl,
-  });
+  Future<void> uploadEventChunk({required String name, required String jsonl});
 
   Future<void> uploadPlayCounts({
     required String deviceId,

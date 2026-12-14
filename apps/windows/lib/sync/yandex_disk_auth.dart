@@ -11,7 +11,7 @@ import 'oauth_clients.dart';
 
 /// Desktop Yandex OAuth for Disk app folder.
 class YandexDiskAuth {
-  YandexDiskAuth({String? storageDir}) : _storageDir = storageDir;
+  YandexDiskAuth({this._storageDir});
 
   final String? _storageDir;
   http.Client? _client;
@@ -27,8 +27,7 @@ class YandexDiskAuth {
   /// [promptCode] — код со страницы https://oauth.yandex.ru/verification_code
   Future<CloudAuthSession> signIn({
     required Future<String?> Function() promptCode,
-  }) =>
-      _signInDesktop(promptCode: promptCode);
+  }) => _signInDesktop(promptCode: promptCode);
 
   Future<String> signInAccount({
     required Future<String?> Function() promptCode,
@@ -45,10 +44,7 @@ class YandexDiskAuth {
     if (stored == null) return null;
     try {
       final tokens = await _refresh(stored.refreshToken);
-      final client = _BearerClient(
-        http.Client(),
-        tokens.accessToken,
-      );
+      final client = _BearerClient(http.Client(), tokens.accessToken);
       _client = client;
       _email = stored.email;
       await _saveStoredSession(
@@ -93,10 +89,7 @@ class YandexDiskAuth {
       'force_confirm': 'yes',
     });
 
-    final launched = await launchUrl(
-      authUrl,
-      mode: LaunchMode.platformDefault,
-    );
+    final launched = await launchUrl(authUrl, mode: LaunchMode.platformDefault);
     if (!launched) {
       httpClient.close();
       throw StateError('Не удалось открыть браузер для входа Яндекс');
@@ -131,7 +124,7 @@ class YandexDiskAuth {
   }
 
   Future<({String accessToken, String? refreshToken, DateTime expiresAt})>
-      _exchangeCode({
+  _exchangeCode({
     required http.Client httpClient,
     required String code,
     required String redirectUri,
@@ -156,7 +149,7 @@ class YandexDiskAuth {
   }
 
   Future<({String accessToken, String? refreshToken, DateTime expiresAt})>
-      _refresh(String refreshToken) async {
+  _refresh(String refreshToken) async {
     final creds = await _loadDesktopCredentials();
     final httpClient = http.Client();
     try {
@@ -180,7 +173,7 @@ class YandexDiskAuth {
   }
 
   ({String accessToken, String? refreshToken, DateTime expiresAt})
-      _parseTokenResponse(String body) {
+  _parseTokenResponse(String body) {
     final decoded = jsonDecode(body);
     if (decoded is! Map) {
       throw StateError('Yandex token: неожиданный JSON');
@@ -319,7 +312,7 @@ class YandexDiskAuth {
   }
 
   Future<({String clientId, String clientSecret})>
-      _loadDesktopCredentials() async {
+  _loadDesktopCredentials() async {
     const fileName = 'yandex_oauth.desktop.json';
     final seen = <String>{};
     final candidates = <String>[];
@@ -358,10 +351,7 @@ class YandexDiskAuth {
       }
       if (secret.isNotEmpty &&
           OAuthClients.yandexClientId != 'YOUR_YANDEX_CLIENT_ID') {
-        return (
-          clientId: OAuthClients.yandexClientId,
-          clientSecret: secret,
-        );
+        return (clientId: OAuthClients.yandexClientId, clientSecret: secret);
       }
     }
     throw StateError(
@@ -391,4 +381,3 @@ class _BearerClient extends http.BaseClient {
   @override
   void close() => _inner.close();
 }
-

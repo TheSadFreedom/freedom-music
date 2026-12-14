@@ -27,10 +27,7 @@ class CloudPlaylistSyncResult {
   final bool membershipChanged;
 
   bool get changed =>
-      uploaded > 0 ||
-      downloaded > 0 ||
-      removedRemote > 0 ||
-      membershipChanged;
+      uploaded > 0 || downloaded > 0 || removedRemote > 0 || membershipChanged;
 }
 
 class _CloudTrackEntry {
@@ -49,12 +46,12 @@ class _CloudTrackEntry {
   final int? size;
 
   Map<String, Object?> toJson() => {
-        'key': key,
-        'file': file,
-        'artist': artist,
-        'title': title,
-        if (size != null) 'size': size,
-      };
+    'key': key,
+    'file': file,
+    'artist': artist,
+    'title': title,
+    if (size != null) 'size': size,
+  };
 
   static _CloudTrackEntry? tryParse(Object? raw) {
     if (raw is! Map) return null;
@@ -67,7 +64,9 @@ class _CloudTrackEntry {
       file: file.isEmpty ? cloudRelativePath(key) : file,
       artist: '${map['artist'] ?? ''}',
       title: '${map['title'] ?? ''}',
-      size: map['size'] is int ? map['size'] as int : int.tryParse('${map['size']}'),
+      size: map['size'] is int
+          ? map['size'] as int
+          : int.tryParse('${map['size']}'),
     );
   }
 }
@@ -84,10 +83,10 @@ class _CloudManifest {
   final List<_CloudTrackEntry> tracks;
 
   static _CloudManifest empty() => _CloudManifest(
-        rev: 0,
-        updatedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-        tracks: const [],
-      );
+    rev: 0,
+    updatedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+    tracks: const [],
+  );
 
   static _CloudManifest parse(Object? raw) {
     if (raw is! Map) return empty();
@@ -113,10 +112,10 @@ class _CloudManifest {
   }
 
   Map<String, Object?> toJson() => {
-        'rev': rev,
-        'updatedAt': updatedAt.toUtc().toIso8601String(),
-        'tracks': [for (final t in tracks) t.toJson()],
-      };
+    'rev': rev,
+    'updatedAt': updatedAt.toUtc().toIso8601String(),
+    'tracks': [for (final t in tracks) t.toJson()],
+  };
 }
 
 String cloudFileId(String trackKey) {
@@ -134,11 +133,7 @@ String cloudAbsolutePath(String relativePath) {
 
 /// Syncs the system «Облако» playlist MP3s via Yandex app folder.
 class CloudPlaylistSync {
-  CloudPlaylistSync({
-    required AppDatabase db,
-    required AppPaths paths,
-  })  : _db = db,
-        _paths = paths;
+  CloudPlaylistSync({required this._db, required this._paths});
 
   final AppDatabase _db;
   final AppPaths _paths;
@@ -200,9 +195,8 @@ class CloudPlaylistSync {
           if (await file.exists()) {
             final already = remoteByKey[key];
             final size = await file.length();
-            final needUpload = already == null ||
-                already.size == null ||
-                already.size != size;
+            final needUpload =
+                already == null || already.size == null || already.size != size;
             if (needUpload) {
               progress('Облако: загрузка «${track.displayTitle}»…');
               await cloud.uploadBytes(
@@ -238,7 +232,9 @@ class CloudPlaylistSync {
       await cloud.uploadBytes(
         relativePath: CloudSyncClient.cloudPlaylistManifest,
         bytes: Uint8List.fromList(
-          utf8.encode(const JsonEncoder.withIndent('  ').convert(next.toJson())),
+          utf8.encode(
+            const JsonEncoder.withIndent('  ').convert(next.toJson()),
+          ),
         ),
       );
       await _db.setSyncMeta(_localRevKey, '${next.rev}');
@@ -277,7 +273,8 @@ class CloudPlaylistSync {
     for (final entry in remote.tracks.take(Playlist.cloudTrackLimit)) {
       final existing = tracksByKey[entry.key];
       final path = existing?.primaryPath;
-      final hasFile = existing != null &&
+      final hasFile =
+          existing != null &&
           path != null &&
           path.isNotEmpty &&
           await File(path).exists();
@@ -285,7 +282,9 @@ class CloudPlaylistSync {
       if (!hasFile) {
         progress('Облако: скачивание «${entry.title}»…');
         try {
-          final bytes = await cloud.downloadBytes(cloudAbsolutePath(entry.file));
+          final bytes = await cloud.downloadBytes(
+            cloudAbsolutePath(entry.file),
+          );
           final safeArtist = _safeName(entry.artist);
           final safeTitle = _safeName(entry.title);
           final dest = File(

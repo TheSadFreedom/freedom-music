@@ -59,9 +59,8 @@ class YandexDiskClient implements CloudSyncClient {
   @override
   Future<Uint8List> downloadBytes(String id) async {
     final linkRes = await _client.get(
-      Uri.parse('$_api/resources/download').replace(
-        queryParameters: {'path': id},
-      ),
+      Uri.parse('$_api/resources/download')
+          .replace(queryParameters: {'path': id}),
       headers: _jsonHeaders,
     );
     if (linkRes.statusCode < 200 || linkRes.statusCode >= 300) {
@@ -139,12 +138,8 @@ class YandexDiskClient implements CloudSyncClient {
     await _ensureParentDirs(clean);
     final path = '$_root$clean';
     final linkRes = await _client.get(
-      Uri.parse('$_api/resources/upload').replace(
-        queryParameters: {
-          'path': path,
-          'overwrite': 'true',
-        },
-      ),
+      Uri.parse('$_api/resources/upload')
+          .replace(queryParameters: {'path': path, 'overwrite': 'true'}),
       headers: _jsonHeaders,
     );
     if (linkRes.statusCode < 200 || linkRes.statusCode >= 300) {
@@ -177,12 +172,8 @@ class YandexDiskClient implements CloudSyncClient {
   @override
   Future<void> deletePath(String id) async {
     final res = await _client.delete(
-      Uri.parse('$_api/resources').replace(
-        queryParameters: {
-          'path': id,
-          'permanently': 'true',
-        },
-      ),
+      Uri.parse('$_api/resources')
+          .replace(queryParameters: {'path': id, 'permanently': 'true'}),
       headers: _jsonHeaders,
     );
     if (res.statusCode == 404) return;
@@ -212,9 +203,7 @@ class YandexDiskClient implements CloudSyncClient {
   Future<void> _ensureDir(String path) async {
     if (_ensuredDirs.contains(path)) return;
     final res = await _client.put(
-      Uri.parse('$_api/resources').replace(
-        queryParameters: {'path': path},
-      ),
+      Uri.parse('$_api/resources').replace(queryParameters: {'path': path}),
       headers: _jsonHeaders,
     );
     // 201 created, 409 already exists — both OK.
@@ -241,8 +230,7 @@ class YandexDiskClient implements CloudSyncClient {
             'path': path,
             'limit': '$limit',
             'offset': '$offset',
-            'fields':
-                '_embedded.items.name,_embedded.items.path,_embedded.items.type',
+            'fields': '_embedded.items.name,_embedded.items.path,_embedded.items.type',
           },
         ),
         headers: _jsonHeaders,
@@ -275,7 +263,5 @@ class YandexDiskClient implements CloudSyncClient {
     return out;
   }
 
-  Map<String, String> get _jsonHeaders => const {
-        'Accept': 'application/json',
-      };
+  Map<String, String> get _jsonHeaders => const {'Accept': 'application/json'};
 }
