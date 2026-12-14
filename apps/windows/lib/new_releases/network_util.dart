@@ -73,3 +73,27 @@ Future<T> withNetworkRetry<T>(
   }
   throw last ?? StateError('Сетевая ошибка');
 }
+
+/// Runs [mapper] over [items] with at most [concurrency] in flight.
+Future<List<R>> mapLimited<T, R>(
+  Iterable<T> items,
+  Future<R> Function(T item) mapper, {
+  int concurrency = 6,
+}) async {
+  final list = items.toList(growable: false);
+  if (list.isEmpty) return const [];
+  final limit = concurrency < 1 ? 1 : concurrency;
+  final out = List<R?>.filled(list.length, null);
+  var next = 0;
+
+  Future<void> worker() async {
+    while (true) {
+      final i = next++;
+      if (i >= list.length) return;
+      out[i] = await mapper(list[i]);
+    }
+  }
+
+  await Future.wait(List.generate(limit.clamp(1, list.length), (_) => worker()));
+  return [for (final item in out) item as R];
+}

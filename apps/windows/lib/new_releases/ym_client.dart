@@ -37,7 +37,7 @@ class YmClient {
       throw StateError('Нужна ссылка вида music.yandex.ru/artist/…');
     }
 
-    final albumsHtml = await _getHtml(artistUrl(artistId) + '/albums');
+    final albumsHtml = await _getHtml('${artistUrl(artistId)}/albums');
     final album = _parsePreloadedFirstAlbum(albumsHtml);
     if (album == null) {
       throw StateError('На странице нет блока с последним релизом');
@@ -69,8 +69,11 @@ class YmClient {
     final typeLabel = _typeLabel(typeRaw);
     final releaseIso = '${album['releaseDate'] ?? ''}'.trim();
     final dateLabel = _dateLabel(releaseIso);
-    final releaseDateMs = DateTime.tryParse(releaseIso)?.toUtc().millisecondsSinceEpoch ?? 0;
-    final coverUrl = _coverUrl('${album['coverUri'] ?? album['ogImage'] ?? ''}');
+    final releaseDateMs =
+        DateTime.tryParse(releaseIso)?.toUtc().millisecondsSinceEpoch ?? 0;
+    final coverUrl = _coverUrl(
+      '${album['coverUri'] ?? album['ogImage'] ?? ''}',
+    );
     final albumId = '${album['id'] ?? ''}'.trim();
     final releaseUrl = albumId.isEmpty
         ? null

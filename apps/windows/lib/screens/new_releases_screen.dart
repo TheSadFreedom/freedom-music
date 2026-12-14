@@ -9,8 +9,12 @@ import '../new_releases/network_util.dart';
 import '../new_releases/release_fetch.dart';
 import '../new_releases/source_icons.dart';
 import '../new_releases/watchlist_store.dart';
+import '../services/action_log.dart';
 import '../services/library_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/pill_segmented.dart';
+
+enum _ReleaseSort { date, artist }
 
 /// Built-in «Новинки» page (was a sidecar mod window).
 class NewReleasesScreen extends StatefulWidget {
@@ -29,19 +33,44 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
   bool _busy = false;
   String? _error;
   String? _status;
+  _ReleaseSort _sort = _ReleaseSort.date;
+  /// Bumped to drop in-flight refresh after delete / untrack.
+  var _refreshGen = 0;
+  var _tabVisible = false;
 
   @override
   void initState() {
     super.initState();
+    WatchlistStore.revision.addListener(_onWatchlistRevision);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _bootstrap();
     });
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.of(context);
+    if (visible && !_tabVisible) {
+      _tabVisible = true;
+      if (_store != null && !_loading) {
+        _reloadFromDisk();
+      }
+    } else if (!visible) {
+      _tabVisible = false;
+    }
+  }
+
+  @override
   void dispose() {
+    WatchlistStore.revision.removeListener(_onWatchlistRevision);
     _fetch.close();
     super.dispose();
+  }
+
+  void _onWatchlistRevision() {
+    if (!mounted || _store == null || _loading) return;
+    _reloadFromDisk();
   }
 
   Future<void> _bootstrap() async {
@@ -58,7 +87,7 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
         _artists = _sorted(loaded);
         _loading = false;
       });
-      if (loaded.isNotEmpty) {
+      if (loaded.any((a) => a.tracked)) {
         await _refreshAll(silent: true);
       }
     } catch (e) {
@@ -70,20 +99,51 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
     }
   }
 
+  Future<void> _reloadFromDisk() async {
+    final store = _store;
+    if (store == null) return;
+    try {
+      final loaded = await store.load();
+      if (!mounted) return;
+      setState(() {
+        _artists = _sorted(loaded);
+        _error = null;
+      });
+    } catch (_) {
+      // Keep the in-memory list if disk read fails.
+    }
+  }
+
   Future<void> _persist() async {
     final store = _store;
     if (store == null) return;
-    await store.save(_artists);
+    // Avoid a self-triggered reload mid refresh/remove.
+    await store.save(_artists, notify: false);
   }
 
   List<WatchedArtist> _sorted(List<WatchedArtist> list) {
     final copy = [...list];
     copy.sort((a, b) {
-      final byDate = b.releaseDateMs.compareTo(a.releaseDateMs);
-      if (byDate != 0) return byDate;
-      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      switch (_sort) {
+        case _ReleaseSort.artist:
+          final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          if (byName != 0) return byName;
+          return b.releaseDateMs.compareTo(a.releaseDateMs);
+        case _ReleaseSort.date:
+          final byDate = b.releaseDateMs.compareTo(a.releaseDateMs);
+          if (byDate != 0) return byDate;
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      }
     });
     return copy;
+  }
+
+  void _setSort(_ReleaseSort value) {
+    if (_sort == value) return;
+    setState(() {
+      _sort = value;
+      _artists = _sorted(_artists);
+    });
   }
 
   Future<void> _openAddDialog() async {
@@ -96,16 +156,62 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
     await _add(draft);
   }
 
+  List<WatchedArtist> get _trackedArtists => [
+    for (final a in _artists)
+      if (a.tracked) a,
+  ];
+
+  List<_DateSection> _dateSections(List<WatchedArtist> artists) {
+    final buckets = <String, _DateSectionBuilder>{};
+    for (final artist in artists) {
+      final label = _dateSectionLabel(artist);
+      final bucket = buckets.putIfAbsent(
+        label,
+        () => _DateSectionBuilder(label: label),
+      );
+      bucket.artists.add(artist);
+      if (artist.releaseDateMs > bucket.sortMs) {
+        bucket.sortMs = artist.releaseDateMs;
+      }
+    }
+    final sections = [
+      for (final bucket in buckets.values)
+        _DateSection(
+          label: bucket.label,
+          sortMs: bucket.sortMs,
+          artists: bucket.artists,
+        ),
+    ];
+    sections.sort((a, b) {
+      if (a.sortMs == 0 && b.sortMs == 0) {
+        return a.label.compareTo(b.label);
+      }
+      if (a.sortMs == 0) return 1;
+      if (b.sortMs == 0) return -1;
+      final byDate = b.sortMs.compareTo(a.sortMs);
+      if (byDate != 0) return byDate;
+      return a.label.compareTo(b.label);
+    });
+    return sections;
+  }
+
+  static String _dateSectionLabel(WatchedArtist artist) {
+    final label = artist.releaseDate.trim();
+    if (label.isNotEmpty) return label;
+    return 'Дата неизвестна';
+  }
+
   Future<void> _add(_AddDraft draft) async {
     final name = draft.name.trim();
     final ym = draft.yandexUrl.trim();
     final sp = draft.spotifyUrl.trim();
+    final yt = draft.youtubeMusicUrl.trim();
 
     if (name.isEmpty) {
       setState(() => _error = 'Укажи имя');
       return;
     }
-    if (ym.isEmpty && sp.isEmpty) {
+    if (ym.isEmpty && sp.isEmpty && yt.isEmpty) {
       setState(() => _error = 'Укажи хотя бы одну ссылку');
       return;
     }
@@ -123,12 +229,17 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
       final release = await _fetch.fetchNewest(
         yandexUrl: ym.isEmpty ? null : ym,
         spotifyUrl: sp.isEmpty ? null : sp,
+        youtubeMusicUrl: yt.isEmpty ? null : yt,
       );
       final entry = WatchedArtist(
         id: WatchedArtist.newId(),
         name: name,
         yandexUrl: ym.isEmpty ? null : ym,
         spotifyUrl: sp.isEmpty ? null : sp,
+        youtubeMusicUrl: release.source == ReleaseSource.youtubeMusic
+            ? release.artistUrl
+            : (yt.isEmpty ? null : yt),
+        tracked: true,
         source: release.source,
         releaseTitle: release.title,
         releaseType: release.typeLabel,
@@ -143,18 +254,26 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
         _status = null;
       });
       await _persist();
+      ActionLog.record(
+        'new_releases.add',
+        subject: 'artist=$name',
+        detail: 'release=${release.title}',
+      );
     } catch (e) {
       setState(() {
         _error = formatReleaseError(e);
         _status = null;
       });
+      ActionLog.record('new_releases.add', subject: 'artist=$name', error: e);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _refreshAll({bool silent = false}) async {
-    if (_artists.isEmpty) return;
+    final tracked = _trackedArtists;
+    if (tracked.isEmpty) return;
+    final gen = ++_refreshGen;
     if (!silent) {
       setState(() {
         _busy = true;
@@ -163,42 +282,68 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
       });
     }
     try {
-      final next = <WatchedArtist>[];
-      for (final artist in _artists) {
+      final results = await mapLimited(tracked, (artist) async {
+        if (gen != _refreshGen) return null;
         try {
           final release = await _fetch.fetchNewest(
             yandexUrl: artist.yandexUrl,
             spotifyUrl: artist.spotifyUrl,
+            youtubeMusicUrl: artist.youtubeMusicUrl,
           );
-          next.add(
-            artist.copyWith(
-              source: release.source,
-              releaseTitle: release.title,
-              releaseType: release.typeLabel,
-              releaseDate: release.dateLabel,
-              releaseDateMs: release.releaseDateMs,
-              coverUrl: release.coverUrl,
-              fetchedAtMs: DateTime.now().millisecondsSinceEpoch,
-              releaseUrl: release.releaseUrl,
-            ),
-          );
+          return MapEntry(artist.id, release);
         } catch (_) {
-          next.add(artist);
+          return null;
         }
-      }
-      if (!mounted) return;
+      }, concurrency: 6);
+      if (!mounted || gen != _refreshGen) return;
+      final updates = <String, LatestRelease>{
+        for (final entry in results)
+          if (entry != null) entry.key: entry.value,
+      };
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final next = _sorted([
+        for (final a in _artists)
+          if (a.tracked && updates.containsKey(a.id))
+            a.copyWith(
+              source: updates[a.id]!.source,
+              releaseTitle: updates[a.id]!.title,
+              releaseType: updates[a.id]!.typeLabel,
+              releaseDate: updates[a.id]!.dateLabel,
+              releaseDateMs: updates[a.id]!.releaseDateMs,
+              coverUrl: updates[a.id]!.coverUrl,
+              fetchedAtMs: now,
+              releaseUrl: updates[a.id]!.releaseUrl,
+              // Cache resolved YTM channel so @handle is not re-fetched.
+              youtubeMusicUrl:
+                  updates[a.id]!.source == ReleaseSource.youtubeMusic
+                  ? updates[a.id]!.artistUrl
+                  : null,
+            )
+          else
+            a,
+      ]);
       setState(() {
-        _artists = _sorted(next);
+        _artists = next;
         _status = silent ? null : 'Обновлено';
       });
       await _persist();
+      if (gen != _refreshGen) return;
+      ActionLog.record(
+        'new_releases.refresh',
+        detail: 'count=${tracked.length}${silent ? ' silent=true' : ''}',
+      );
+    } catch (e) {
+      ActionLog.record('new_releases.refresh', error: e);
+      rethrow;
     } finally {
-      if (mounted) {
+      if (mounted && gen == _refreshGen) {
         setState(() {
           _busy = false;
           if (!silent) {
             Future<void>.delayed(const Duration(seconds: 2), () {
-              if (mounted) setState(() => _status = null);
+              if (mounted && gen == _refreshGen) {
+                setState(() => _status = null);
+              }
             });
           }
         });
@@ -207,10 +352,19 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
   }
 
   Future<void> _remove(WatchedArtist artist) async {
+    // Drop in-flight refresh so it cannot resurrect a deleted row.
+    _refreshGen++;
     setState(() {
-      _artists = [for (final a in _artists) if (a.id != artist.id) a];
+      _busy = false;
+      _status = null;
+      // Untrack — keep links for the artist card; hide from Новинки.
+      _artists = [
+        for (final a in _artists)
+          if (a.id == artist.id) a.copyWith(tracked: false) else a,
+      ];
     });
     await _persist();
+    ActionLog.record('new_releases.remove', subject: 'artist=${artist.name}');
   }
 
   Future<void> _openRelease(WatchedArtist artist) async {
@@ -240,15 +394,18 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
         children: [
           _Header(
             busy: _busy,
+            sort: _sort,
+            onSortChanged: _setSort,
             onAdd: _busy ? null : _openAddDialog,
-            onRefresh: _artists.isEmpty || _busy ? null : () => _refreshAll(),
+            onRefresh:
+                _trackedArtists.isEmpty || _busy ? null : () => _refreshAll(),
           ),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
               child: Text(
                 _error!,
-                style: const TextStyle(color: Color(0xFFFF8A80), fontSize: 13),
+                style: const TextStyle(color: AppTheme.ember, fontSize: 13),
               ),
             ),
           if (_status != null)
@@ -256,7 +413,10 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
               child: Text(
                 _status!,
-                style: const TextStyle(color: AppTheme.paperMuted, fontSize: 13),
+                style: const TextStyle(
+                  color: AppTheme.paperMuted,
+                  fontSize: 13,
+                ),
               ),
             ),
           Expanded(
@@ -264,35 +424,168 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
                 ? const Center(
                     child: CircularProgressIndicator(color: AppTheme.lime),
                   )
-                : _artists.isEmpty
-                    ? const _Empty()
-                    : SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-                        child: Wrap(
-                          spacing: 16,
-                          runSpacing: 16,
-                          alignment: WrapAlignment.center,
-                          children: [
-                            for (final artist in _artists)
-                              SizedBox(
-                                width: _ReleaseTile.cardWidth,
-                                height: _ReleaseTile.cardHeight,
-                                child: _ReleaseTile(
-                                  artist: artist,
-                                  onOpen: artist.releaseUrl == null ||
-                                          artist.releaseUrl!.isEmpty
-                                      ? null
-                                      : () => _openRelease(artist),
-                                  onDelete:
-                                      _busy ? null : () => _remove(artist),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
+                : _trackedArtists.isEmpty
+                ? const _Empty()
+                : _sort == _ReleaseSort.date
+                ? _DateGroupedList(
+                    sections: _dateSections(_trackedArtists),
+                    busy: _busy,
+                    onOpen: _openRelease,
+                    onDelete: _remove,
+                  )
+                : SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                    child: Wrap(
+                      spacing: 16,
+                      runSpacing: 16,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        for (final artist in _trackedArtists)
+                          SizedBox(
+                            width: _ReleaseTile.cardWidth,
+                            height: _ReleaseTile.cardHeight,
+                            child: _ReleaseTile(
+                              artist: artist,
+                              onOpen:
+                                  artist.releaseUrl == null ||
+                                      artist.releaseUrl!.isEmpty
+                                  ? null
+                                  : () => _openRelease(artist),
+                              onDelete: _busy ? null : () => _remove(artist),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _DateSectionBuilder {
+  _DateSectionBuilder({required this.label});
+
+  final String label;
+  int sortMs = 0;
+  final List<WatchedArtist> artists = [];
+}
+
+class _DateSection {
+  const _DateSection({
+    required this.label,
+    required this.sortMs,
+    required this.artists,
+  });
+
+  final String label;
+  final int sortMs;
+  final List<WatchedArtist> artists;
+}
+
+class _DateGroupedList extends StatelessWidget {
+  const _DateGroupedList({
+    required this.sections,
+    required this.busy,
+    required this.onOpen,
+    required this.onDelete,
+  });
+
+  final List<_DateSection> sections;
+  final bool busy;
+  final Future<void> Function(WatchedArtist artist) onOpen;
+  final Future<void> Function(WatchedArtist artist) onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+      itemCount: sections.length,
+      itemBuilder: (context, index) {
+        final section = sections[index];
+        return Padding(
+          padding: EdgeInsets.only(top: index == 0 ? 0 : 18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _DateSectionHeader(
+                label: section.label,
+                count: section.artists.length,
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 16,
+                runSpacing: 16,
+                alignment: WrapAlignment.start,
+                children: [
+                  for (final artist in section.artists)
+                    SizedBox(
+                      width: _ReleaseTile.cardWidth,
+                      height: _ReleaseTile.cardHeight,
+                      child: _ReleaseTile(
+                        artist: artist,
+                        onOpen:
+                            artist.releaseUrl == null ||
+                                artist.releaseUrl!.isEmpty
+                            ? null
+                            : () => onOpen(artist),
+                        onDelete: busy ? null : () => onDelete(artist),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _DateSectionHeader extends StatelessWidget {
+  const _DateSectionHeader({required this.label, required this.count});
+
+  final String label;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Text(
+          label,
+          style: GoogleFonts.syne(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: AppTheme.paper,
+            letterSpacing: -0.2,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          decoration: BoxDecoration(
+            color: AppTheme.paper.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            '$count',
+            style: GoogleFonts.figtree(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.paperMuted,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Container(
+            height: 1,
+            color: AppTheme.paper.withValues(alpha: 0.08),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -302,11 +595,13 @@ class _AddDraft {
     required this.name,
     required this.yandexUrl,
     required this.spotifyUrl,
+    required this.youtubeMusicUrl,
   });
 
   final String name;
   final String yandexUrl;
   final String spotifyUrl;
+  final String youtubeMusicUrl;
 }
 
 class _AddArtistDialog extends StatefulWidget {
@@ -320,6 +615,7 @@ class _AddArtistDialogState extends State<_AddArtistDialog> {
   final _name = TextEditingController();
   final _yandex = TextEditingController();
   final _spotify = TextEditingController();
+  final _youtubeMusic = TextEditingController();
   String? _error;
 
   @override
@@ -327,6 +623,7 @@ class _AddArtistDialogState extends State<_AddArtistDialog> {
     _name.dispose();
     _yandex.dispose();
     _spotify.dispose();
+    _youtubeMusic.dispose();
     super.dispose();
   }
 
@@ -334,11 +631,12 @@ class _AddArtistDialogState extends State<_AddArtistDialog> {
     final name = _name.text.trim();
     final ym = _yandex.text.trim();
     final sp = _spotify.text.trim();
+    final yt = _youtubeMusic.text.trim();
     if (name.isEmpty) {
       setState(() => _error = 'Укажи имя');
       return;
     }
-    if (ym.isEmpty && sp.isEmpty) {
+    if (ym.isEmpty && sp.isEmpty && yt.isEmpty) {
       setState(() => _error = 'Укажи хотя бы одну ссылку');
       return;
     }
@@ -350,8 +648,17 @@ class _AddArtistDialogState extends State<_AddArtistDialog> {
       setState(() => _error = 'Неверная ссылка Spotify');
       return;
     }
+    if (yt.isNotEmpty && detectSource(yt) != DetectedSource.youtubeMusic) {
+      setState(() => _error = 'Неверная ссылка YouTube Music');
+      return;
+    }
     Navigator.of(context).pop(
-      _AddDraft(name: name, yandexUrl: ym, spotifyUrl: sp),
+      _AddDraft(
+        name: name,
+        yandexUrl: ym,
+        spotifyUrl: sp,
+        youtubeMusicUrl: yt,
+      ),
     );
   }
 
@@ -368,11 +675,7 @@ class _AddArtistDialogState extends State<_AddArtistDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _DialogField(
-              controller: _name,
-              label: 'Имя',
-              hint: 'Zivert',
-            ),
+            _DialogField(controller: _name, label: 'Имя', hint: 'Zivert'),
             const SizedBox(height: 12),
             _DialogField(
               controller: _yandex,
@@ -385,13 +688,22 @@ class _AddArtistDialogState extends State<_AddArtistDialog> {
               label: 'Ссылка на Spotify',
               hint: 'https://open.spotify.com/artist/…',
             ),
+            const SizedBox(height: 12),
+            _DialogField(
+              controller: _youtubeMusic,
+              label: 'Ссылка на YouTube Music',
+              hint: 'https://music.youtube.com/@… или /channel/…',
+            ),
             if (_error != null) ...[
               const SizedBox(height: 12),
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
                   _error!,
-                  style: const TextStyle(color: Color(0xFFFF8A80), fontSize: 13),
+                  style: const TextStyle(
+                    color: AppTheme.ember,
+                    fontSize: 13,
+                  ),
                 ),
               ),
             ],
@@ -436,9 +748,7 @@ class _DialogField extends StatelessWidget {
       controller: controller,
       style: const TextStyle(color: AppTheme.paper, fontSize: 14),
       cursorColor: AppTheme.lime,
-      inputFormatters: [
-        FilteringTextInputFormatter.deny(RegExp(r'[\n\r]')),
-      ],
+      inputFormatters: [FilteringTextInputFormatter.deny(RegExp(r'[\n\r]'))],
       decoration: InputDecoration(
         labelText: label,
         labelStyle: const TextStyle(color: AppTheme.paperMuted),
@@ -458,11 +768,15 @@ class _DialogField extends StatelessWidget {
 class _Header extends StatelessWidget {
   const _Header({
     required this.busy,
+    required this.sort,
+    required this.onSortChanged,
     required this.onAdd,
     required this.onRefresh,
   });
 
   final bool busy;
+  final _ReleaseSort sort;
+  final ValueChanged<_ReleaseSort> onSortChanged;
   final VoidCallback? onAdd;
   final VoidCallback? onRefresh;
 
@@ -483,6 +797,15 @@ class _Header extends StatelessWidget {
               ),
             ),
           ),
+          PillSegmented<_ReleaseSort>(
+            selected: sort,
+            onChanged: onSortChanged,
+            segments: const [
+              PillSegment(value: _ReleaseSort.date, label: 'По дате'),
+              PillSegment(value: _ReleaseSort.artist, label: 'По исполнителю'),
+            ],
+          ),
+          const SizedBox(width: 12),
           Tooltip(
             message: 'Добавить',
             child: Material(
@@ -784,8 +1107,8 @@ class _ReleaseTileState extends State<_ReleaseTile> {
                                 ? AppTheme.ink.withValues(alpha: 0.45)
                                 : AppTheme.lime,
                             foregroundColor: AppTheme.ink,
-                            disabledForegroundColor:
-                                AppTheme.paperMuted.withValues(alpha: 0.6),
+                            disabledForegroundColor: AppTheme.paperMuted
+                                .withValues(alpha: 0.6),
                             padding: EdgeInsets.zero,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),

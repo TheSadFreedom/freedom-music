@@ -1,17 +1,23 @@
 import 'dart:math';
 
-enum ReleaseSource { yandex, spotify }
+enum ReleaseSource { yandex, spotify, youtubeMusic }
 
 extension ReleaseSourceX on ReleaseSource {
   String get id => switch (this) {
-        ReleaseSource.yandex => 'yandex',
-        ReleaseSource.spotify => 'spotify',
-      };
+    ReleaseSource.yandex => 'yandex',
+    ReleaseSource.spotify => 'spotify',
+    ReleaseSource.youtubeMusic => 'youtubeMusic',
+  };
 
   static ReleaseSource parse(String? raw) {
     switch ((raw ?? '').trim().toLowerCase()) {
       case 'spotify':
         return ReleaseSource.spotify;
+      case 'youtubemusic':
+      case 'youtube_music':
+      case 'ytmusic':
+      case 'ytm':
+        return ReleaseSource.youtubeMusic;
       default:
         return ReleaseSource.yandex;
     }
@@ -24,6 +30,8 @@ class WatchedArtist {
     required this.name,
     this.yandexUrl,
     this.spotifyUrl,
+    this.youtubeMusicUrl,
+    this.tracked = true,
     required this.source,
     required this.releaseTitle,
     required this.releaseType,
@@ -37,11 +45,15 @@ class WatchedArtist {
   /// Stable watchlist id.
   final String id;
 
-  /// Display name entered by the user.
+  /// Display name entered by the user / library card name.
   final String name;
 
   final String? yandexUrl;
   final String? spotifyUrl;
+  final String? youtubeMusicUrl;
+
+  /// When false, kept for links only — not refreshed / not in Новинки list.
+  final bool tracked;
 
   /// Source of the currently shown (newest) release.
   final ReleaseSource source;
@@ -57,10 +69,20 @@ class WatchedArtist {
   final int fetchedAtMs;
   final String? releaseUrl;
 
+  bool get hasAnyLink =>
+      (yandexUrl != null && yandexUrl!.trim().isNotEmpty) ||
+      (spotifyUrl != null && spotifyUrl!.trim().isNotEmpty) ||
+      (youtubeMusicUrl != null && youtubeMusicUrl!.trim().isNotEmpty);
+
   WatchedArtist copyWith({
     String? name,
     String? yandexUrl,
+    bool clearYandexUrl = false,
     String? spotifyUrl,
+    bool clearSpotifyUrl = false,
+    String? youtubeMusicUrl,
+    bool clearYoutubeMusicUrl = false,
+    bool? tracked,
     ReleaseSource? source,
     String? releaseTitle,
     String? releaseType,
@@ -69,12 +91,17 @@ class WatchedArtist {
     String? coverUrl,
     int? fetchedAtMs,
     String? releaseUrl,
+    bool clearReleaseUrl = false,
   }) {
     return WatchedArtist(
       id: id,
       name: name ?? this.name,
-      yandexUrl: yandexUrl ?? this.yandexUrl,
-      spotifyUrl: spotifyUrl ?? this.spotifyUrl,
+      yandexUrl: clearYandexUrl ? null : (yandexUrl ?? this.yandexUrl),
+      spotifyUrl: clearSpotifyUrl ? null : (spotifyUrl ?? this.spotifyUrl),
+      youtubeMusicUrl: clearYoutubeMusicUrl
+          ? null
+          : (youtubeMusicUrl ?? this.youtubeMusicUrl),
+      tracked: tracked ?? this.tracked,
       source: source ?? this.source,
       releaseTitle: releaseTitle ?? this.releaseTitle,
       releaseType: releaseType ?? this.releaseType,
@@ -82,7 +109,7 @@ class WatchedArtist {
       releaseDateMs: releaseDateMs ?? this.releaseDateMs,
       coverUrl: coverUrl ?? this.coverUrl,
       fetchedAtMs: fetchedAtMs ?? this.fetchedAtMs,
-      releaseUrl: releaseUrl ?? this.releaseUrl,
+      releaseUrl: clearReleaseUrl ? null : (releaseUrl ?? this.releaseUrl),
     );
   }
 
@@ -91,21 +118,34 @@ class WatchedArtist {
     final name = '${json['name'] ?? json['artistName'] ?? ''}'.trim();
     final yandexUrl = _nullable('${json['yandexUrl'] ?? ''}');
     final spotifyUrl = _nullable('${json['spotifyUrl'] ?? ''}');
+    final youtubeMusicUrl = _nullable('${json['youtubeMusicUrl'] ?? ''}');
     // Migrate old single-url entries.
     final legacyUrl = _nullable('${json['artistUrl'] ?? ''}');
-    final migratedYandex = yandexUrl ??
-        (source == ReleaseSource.yandex ? legacyUrl : null);
-    final migratedSpotify = spotifyUrl ??
-        (source == ReleaseSource.spotify ? legacyUrl : null);
+    final migratedYandex =
+        yandexUrl ?? (source == ReleaseSource.yandex ? legacyUrl : null);
+    final migratedSpotify =
+        spotifyUrl ?? (source == ReleaseSource.spotify ? legacyUrl : null);
+    final migratedYtm =
+        youtubeMusicUrl ??
+        (source == ReleaseSource.youtubeMusic ? legacyUrl : null);
     final id = '${json['id'] ?? ''}'.trim().isNotEmpty
         ? '${json['id']}'.trim()
         : _legacyId(source, '${json['artistId'] ?? ''}');
+
+    final trackedRaw = json['tracked'];
+    final tracked = trackedRaw is bool
+        ? trackedRaw
+        : trackedRaw == null
+        ? true
+        : '$trackedRaw'.toLowerCase() != 'false';
 
     return WatchedArtist(
       id: id,
       name: name.isEmpty ? 'Артист' : name,
       yandexUrl: migratedYandex,
       spotifyUrl: migratedSpotify,
+      youtubeMusicUrl: migratedYtm,
+      tracked: tracked,
       source: source,
       releaseTitle: '${json['releaseTitle'] ?? ''}',
       releaseType: '${json['releaseType'] ?? ''}',
@@ -118,19 +158,46 @@ class WatchedArtist {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        if (yandexUrl != null) 'yandexUrl': yandexUrl,
-        if (spotifyUrl != null) 'spotifyUrl': spotifyUrl,
-        'source': source.id,
-        'releaseTitle': releaseTitle,
-        'releaseType': releaseType,
-        'releaseDate': releaseDate,
-        'releaseDateMs': releaseDateMs,
-        'coverUrl': coverUrl,
-        'fetchedAtMs': fetchedAtMs,
-        if (releaseUrl != null) 'releaseUrl': releaseUrl,
-      };
+    'id': id,
+    'name': name,
+    if (yandexUrl != null) 'yandexUrl': yandexUrl,
+    if (spotifyUrl != null) 'spotifyUrl': spotifyUrl,
+    if (youtubeMusicUrl != null) 'youtubeMusicUrl': youtubeMusicUrl,
+    'tracked': tracked,
+    'source': source.id,
+    'releaseTitle': releaseTitle,
+    'releaseType': releaseType,
+    'releaseDate': releaseDate,
+    'releaseDateMs': releaseDateMs,
+    'coverUrl': coverUrl,
+    'fetchedAtMs': fetchedAtMs,
+    if (releaseUrl != null) 'releaseUrl': releaseUrl,
+  };
+
+  /// Empty shell for link storage before first fetch.
+  factory WatchedArtist.linksOnly({
+    required String name,
+    String? yandexUrl,
+    String? spotifyUrl,
+    String? youtubeMusicUrl,
+    bool tracked = false,
+  }) {
+    return WatchedArtist(
+      id: newId(),
+      name: name.trim().isEmpty ? 'Артист' : name.trim(),
+      yandexUrl: _nullable(yandexUrl ?? ''),
+      spotifyUrl: _nullable(spotifyUrl ?? ''),
+      youtubeMusicUrl: _nullable(youtubeMusicUrl ?? ''),
+      tracked: tracked,
+      source: ReleaseSource.yandex,
+      releaseTitle: '',
+      releaseType: '',
+      releaseDate: '',
+      releaseDateMs: 0,
+      coverUrl: '',
+      fetchedAtMs: 0,
+    );
+  }
 
   static String newId() {
     final r = Random();

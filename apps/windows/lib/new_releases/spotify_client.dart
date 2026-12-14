@@ -10,7 +10,8 @@ import 'network_util.dart';
 /// Desktop HTML is often captcha-walled; mobile Safari UA returns SSR with
 /// base64 `initialState` (discography) embedded in the page.
 class SpotifyClient {
-  SpotifyClient({http.Client? httpClient}) : _http = httpClient ?? http.Client();
+  SpotifyClient({http.Client? httpClient})
+    : _http = httpClient ?? http.Client();
 
   final http.Client _http;
 
@@ -50,19 +51,30 @@ class SpotifyClient {
       throw StateError('Не удалось прочитать данные со страницы Spotify');
     }
 
-    final artistName = _artistNameFromState(state, artistId) ??
-        _ogTitle(html) ??
-        'Артист';
+    final artistName =
+        _artistNameFromState(state, artistId) ?? _ogTitle(html) ?? 'Артист';
 
     final candidates = _candidateReleases(state);
     if (candidates.isEmpty) {
       throw StateError('На странице нет релизов');
     }
 
+    // Exact album dates are only needed for the newest year group.
+    final topYear = candidates.map((c) => c.year).reduce((a, b) => a > b ? a : b);
+    final shortlist = [
+      for (final c in candidates)
+        if (c.year == topYear || (topYear == 0 && c.year == 0)) c,
+    ].take(4).toList(growable: false);
+
+    final detailsList = await Future.wait([
+      for (final c in shortlist) _fetchAlbumDetails(c.albumId),
+    ]);
+
     _SpRelease? best;
     var bestMs = -1;
-    for (final c in candidates) {
-      final details = await _fetchAlbumDetails(c.albumId);
+    for (var i = 0; i < shortlist.length; i++) {
+      final c = shortlist[i];
+      final details = detailsList[i];
       final ms = details?.releaseDateMs ?? _yearMs(c.year);
       if (ms >= bestMs) {
         bestMs = ms;
@@ -76,7 +88,9 @@ class SpotifyClient {
               : c.coverUrl,
           artists: details?.artists ?? const [],
           releaseDateMs: ms,
-          dateLabel: details?.dateLabel ?? _yearLabel(c.year),
+          dateLabel: details?.dateLabel.isNotEmpty == true
+              ? details!.dateLabel
+              : _yearLabel(c.year),
         );
       }
     }
@@ -120,7 +134,8 @@ class SpotifyClient {
       // «The Weeknd · album · 2025 · 22 songs» — artists before first ·
       final artists = _artistsFromOgDescription(_ogDescription(html));
 
-      final cover = RegExp(
+      final cover =
+          RegExp(
             r'property="og:image"\s+content="([^"]+)"',
             caseSensitive: false,
           ).firstMatch(html)?.group(1)?.trim() ??
