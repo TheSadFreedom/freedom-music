@@ -11,7 +11,7 @@ class AmbientBackdrop extends StatelessWidget {
   const AmbientBackdrop({
     super.key,
     this.accent = AppTheme.moss,
-    this.secondary = const Color(0xFF5A3A6E),
+    this.secondary = const Color(0xFF2A2A2A),
   });
 
   final Color accent;
@@ -70,11 +70,7 @@ class AmbientBackdrop extends StatelessWidget {
 }
 
 class _Blob extends StatelessWidget {
-  const _Blob({
-    required this.color,
-    required this.size,
-    required this.opacity,
-  });
+  const _Blob({required this.color, required this.size, required this.opacity});
 
   final Color color;
   final double size;

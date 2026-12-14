@@ -13,9 +13,9 @@ import '../services/player_service.dart';
 import '../theme/app_theme.dart';
 import 'track_title_line.dart';
 
-const _kYellow = Color(0xFFFFDB4D);
-const _kIcon = Color(0xFFD4D0C8);
-const _kIconDim = Color(0xFF8A857C);
+const _kYellow = AppTheme.lime;
+const _kIcon = AppTheme.paper;
+const _kIconDim = AppTheme.paperMuted;
 
 /// Always-on-top floating bar: track + transport + volume + unpin.
 class CompactPlayer extends StatefulWidget {
@@ -64,7 +64,7 @@ class _CompactPlayerState extends State<CompactPlayer> {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFF173038), Color(0xFF071519), Color(0xFF0C1F26)],
+            colors: [AppTheme.inkLift, AppTheme.ink, Color(0xFF121212)],
             stops: [0.0, 0.55, 1.0],
           ),
         ),
@@ -253,8 +253,8 @@ class _CompactTrashConfirm extends StatelessWidget {
         const SizedBox(width: 6),
         _ConfirmPill(
           label: 'Удалить',
-          background: const Color(0xFFFF8A80),
-          foreground: const Color(0xFF2A1214),
+          background: AppTheme.ember,
+          foreground: AppTheme.ink,
           onPressed: onConfirm,
         ),
         const SizedBox(width: 4),
@@ -347,7 +347,9 @@ class _LiveCompactProgress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final position = context.select<PlayerService, Duration>((p) => p.position);
-    final duration = context.select<PlayerService, Duration?>((p) => p.duration);
+    final duration = context.select<PlayerService, Duration?>(
+      (p) => p.duration,
+    );
     final player = context.read<PlayerService>();
     final total = duration?.inMilliseconds ?? 0;
     final progress = total == 0 ? 0.0 : position.inMilliseconds / total;
@@ -443,7 +445,7 @@ class _CompactProgressState extends State<_CompactProgress> {
                           color: _kYellow,
                           shape: BoxShape.circle,
                           border: Border.all(
-                            color: const Color(0xFF071519),
+                            color: AppTheme.ink,
                             width: 1.5,
                           ),
                           boxShadow: [

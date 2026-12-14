@@ -7,11 +7,7 @@ import '../theme/app_theme.dart';
 
 /// Brand verified check when [verified] and Settings → «Галочки Verified» is on.
 class VerifiedBadge extends StatelessWidget {
-  const VerifiedBadge({
-    super.key,
-    required this.verified,
-    this.size = 16,
-  });
+  const VerifiedBadge({super.key, required this.verified, this.size = 16});
 
   final bool verified;
   final double size;
@@ -31,10 +27,7 @@ class VerifiedBadge extends StatelessWidget {
         'assets/verified_check.svg',
         width: size,
         height: size,
-        colorFilter: const ColorFilter.mode(
-          AppTheme.lime,
-          BlendMode.srcIn,
-        ),
+        colorFilter: const ColorFilter.mode(AppTheme.lime, BlendMode.srcIn),
       ),
     );
   }

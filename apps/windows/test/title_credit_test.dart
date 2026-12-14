@@ -3,14 +3,8 @@ import 'package:freedom_music/data/track_key.dart';
 
 void main() {
   test('trailing feat and prod credits are removed', () {
-    expect(
-      stripTrailingCredit('Song prod by xmindmemories'),
-      'Song',
-    );
-    expect(
-      stripTrailingCredit('Song (prod. by xmindmemories)'),
-      'Song',
-    );
+    expect(stripTrailingCredit('Song prod by xmindmemories'), 'Song');
+    expect(stripTrailingCredit('Song (prod. by xmindmemories)'), 'Song');
     expect(stripTrailingCredit('Song feat. Shakewell'), 'Song');
     expect(stripTrailingCredit('Song (feat. Shakewell)'), 'Song');
     expect(

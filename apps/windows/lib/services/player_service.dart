@@ -207,8 +207,9 @@ class PlayerService extends ChangeNotifier {
     if (_queue.isEmpty || _index < 0) return;
     if (_repeat == PlayRepeatMode.one) {
       _heardNearEnd = false;
-      _ignoreCompleteUntil =
-          DateTime.now().add(const Duration(milliseconds: 900));
+      _ignoreCompleteUntil = DateTime.now().add(
+        const Duration(milliseconds: 900),
+      );
       try {
         await _primary.seek(Duration.zero);
         _position = Duration.zero;
@@ -237,8 +238,9 @@ class PlayerService extends ChangeNotifier {
   void _beginAdvanceGuard() {
     _switchingTrack = true;
     _heardNearEnd = false;
-    _ignoreCompleteUntil =
-        DateTime.now().add(const Duration(milliseconds: 1200));
+    _ignoreCompleteUntil = DateTime.now().add(
+      const Duration(milliseconds: 1200),
+    );
   }
 
   final LibraryService _library;
@@ -250,6 +252,7 @@ class PlayerService extends ChangeNotifier {
 
   bool _usingA = true;
   bool _crossfading = false;
+
   /// Queue index already opened on secondary during crossfade.
   int? _crossfadeTargetIndex;
   bool _heardNearEnd = false;
@@ -443,9 +446,7 @@ class PlayerService extends ChangeNotifier {
 
   Future<void> persistSession() async {
     _persistTimer?.cancel();
-    if (_queue.isEmpty ||
-        _index < 0 ||
-        _queue.any(_isPreviewTrack)) {
+    if (_queue.isEmpty || _index < 0 || _queue.any(_isPreviewTrack)) {
       await _settings.clearPlaybackSession();
       return;
     }
@@ -476,14 +477,8 @@ class PlayerService extends ChangeNotifier {
       } catch (_) {}
     }
 
-    await Future.wait([
-      quiet(_primary.pause),
-      quiet(_secondary.pause),
-    ]);
-    await Future.wait([
-      quiet(_primary.stop),
-      quiet(_secondary.stop),
-    ]);
+    await Future.wait([quiet(_primary.pause), quiet(_secondary.pause)]);
+    await Future.wait([quiet(_primary.stop), quiet(_secondary.stop)]);
 
     try {
       await persistSession().timeout(const Duration(milliseconds: 300));
@@ -501,7 +496,7 @@ class PlayerService extends ChangeNotifier {
     _armEngine();
     _remoteHeaders = httpHeaders;
     final track = Track(
-      trackKey: 'preview:${uri}',
+      trackKey: 'preview:$uri',
       title: title,
       artist: artist,
       album: 'Превью',
@@ -725,10 +720,12 @@ class PlayerService extends ChangeNotifier {
 
   Future<void> seek(Duration position) async {
     await _cancelCrossfade();
-    _ignoreCompleteUntil =
-        DateTime.now().add(const Duration(milliseconds: 800));
+    _ignoreCompleteUntil = DateTime.now().add(
+      const Duration(milliseconds: 800),
+    );
     final total = _duration;
-    _heardNearEnd = total != null &&
+    _heardNearEnd =
+        total != null &&
         total > position &&
         total - position <= const Duration(seconds: 4);
     await _primary.seek(position);
@@ -755,10 +752,7 @@ class PlayerService extends ChangeNotifier {
     if (!_crossfading) {
       await _primary.setVolume(gain);
     }
-    await _settings.setPlayerVolume(
-      _volume,
-      beforeMute: _volumeBeforeMute,
-    );
+    await _settings.setPlayerVolume(_volume, beforeMute: _volumeBeforeMute);
     notifyListeners();
   }
 
@@ -794,8 +788,8 @@ class PlayerService extends ChangeNotifier {
       final t = _queue[i];
       final sameKey =
           t.trackKey == updated.trackKey || t.trackKey == oldTrackKey;
-      final samePath = t.primaryPath != null &&
-          updated.filePaths.contains(t.primaryPath);
+      final samePath =
+          t.primaryPath != null && updated.filePaths.contains(t.primaryPath);
       if (sameKey || samePath) {
         _queue[i] = updated;
       }
@@ -803,7 +797,8 @@ class PlayerService extends ChangeNotifier {
     if (notify) notifyListeners();
   }
 
-  /// После замены файла на диске — подтянуть очередь и переоткрыть текущий.
+  /// После замены файла на диске — подтянуть очередь.
+  /// Воспроизведение не возобновляем: файл только что писали/переименовывали.
   Future<void> syncTrackAfterFileReplace(
     Track updated, {
     String? oldTrackKey,
@@ -812,18 +807,16 @@ class PlayerService extends ChangeNotifier {
     final wasCurrent =
         currentKey == updated.trackKey ||
         (oldTrackKey != null && currentKey == oldTrackKey);
-    final pos = _position;
-    final wasPlaying = playing;
     syncTrack(updated, oldTrackKey: oldTrackKey);
     for (final path in updated.filePaths) {
       await _playPaths.dropAlias(path);
     }
     if (!wasCurrent || _index < 0 || _index >= _queue.length) return;
-    await _playIndex(_index, autoplay: wasPlaying);
-    if (pos > Duration.zero) {
-      try {
-        await seek(pos);
-      } catch (_) {}
+    // Открыть новый путь без play — позиция сброшена, трек остановлен.
+    try {
+      await _playIndex(_index, autoplay: false);
+    } catch (e) {
+      debugPrint('reopen after file replace failed: $e');
     }
   }
 
@@ -852,14 +845,25 @@ class PlayerService extends ChangeNotifier {
   }
 
   /// Останавливает воспроизведение этих файлов, чтобы ID3-writer мог сделать rename.
+  ///
+  /// [resumeAfter]: после действия снова открыть трек и продолжить play
+  /// (для правки тегов). Для замены файла передавай `false` — полное стоп.
+  /// [trackKeys]: дополнительно стопать, если сейчас играет этот trackKey
+  /// (даже если путь ещё не совпал).
   Future<T> whileAudioUnlocked<T>(
     Iterable<String> filePaths,
     Future<T> Function() action, {
     void Function(T result)? beforeRelock,
+    bool resumeAfter = true,
+    Iterable<String> trackKeys = const [],
   }) async {
     final targets = <String>{
       for (final path in filePaths)
         if (path.isNotEmpty) p.normalize(path),
+    };
+    final keys = <String>{
+      for (final key in trackKeys)
+        if (key.isNotEmpty) key,
     };
 
     Future<void> dropAliases() async {
@@ -868,8 +872,29 @@ class PlayerService extends ChangeNotifier {
       }
     }
 
-    if (targets.isEmpty || !_holdsAnyPath(targets)) {
+    bool holds() {
+      if (_holdsAnyPath(targets)) return true;
+      final cur = current;
+      if (cur != null && keys.contains(cur.trackKey)) return true;
+      if (_crossfading && _index + 1 < _queue.length) {
+        if (keys.contains(_queue[_index + 1].trackKey)) return true;
+      }
+      return false;
+    }
+
+    if (targets.isEmpty && keys.isEmpty) {
+      final result = await action();
+      beforeRelock?.call(result);
+      return result;
+    }
+
+    if (!holds()) {
       await dropAliases();
+      // Замена файла: всё равно подождать отпускание handle на всякий случай.
+      if (!resumeAfter) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        await dropAliases();
+      }
       final result = await action();
       beforeRelock?.call(result);
       return result;
@@ -893,7 +918,7 @@ class PlayerService extends ChangeNotifier {
     // Сначала stop, потом dropAlias — иначе hardlink в playcache занят MF.
     await dropAliases();
     // Windows иногда отпускает handle с задержкой.
-    await Future<void>.delayed(const Duration(milliseconds: 250));
+    await Future<void>.delayed(Duration(milliseconds: resumeAfter ? 250 : 400));
     await dropAliases();
 
     try {
@@ -901,10 +926,11 @@ class PlayerService extends ChangeNotifier {
       beforeRelock?.call(result);
       return result;
     } finally {
-      if (index >= 0 && index < _queue.length) {
+      if (resumeAfter && index >= 0 && index < _queue.length) {
         try {
-          _ignoreCompleteUntil =
-              DateTime.now().add(const Duration(milliseconds: 1200));
+          _ignoreCompleteUntil = DateTime.now().add(
+            const Duration(milliseconds: 1200),
+          );
           // Сначала открыть без play, вернуть позицию, потом продолжить —
           // иначе слышен щелчок с нуля до seek.
           await _playIndex(index, autoplay: false);
@@ -917,6 +943,9 @@ class PlayerService extends ChangeNotifier {
         } catch (e) {
           debugPrint('relock after metadata write failed: $e');
         }
+      } else if (!resumeAfter) {
+        // Полный стоп после замены файла — не открываем снова здесь.
+        notifyListeners();
       }
     }
   }
@@ -938,8 +967,7 @@ class PlayerService extends ChangeNotifier {
     final hadAny = _queue.any((t) => remove.contains(t.trackKey));
     if (!hadAny) return;
 
-    final wasCurrent =
-        current != null && remove.contains(current!.trackKey);
+    final wasCurrent = current != null && remove.contains(current!.trackKey);
     final nextAfter = _index < _queue.length - 1 ? _index : _index - 1;
     _queue = [
       for (final t in _queue)
@@ -1039,9 +1067,11 @@ class PlayerService extends ChangeNotifier {
   }
 
   void _maybeFetchLyrics(Track track) {
-    unawaited(_library.ensureRemoteLyrics(track).then((updated) {
-      if (updated != null) syncTrack(updated);
-    }));
+    unawaited(
+      _library.ensureRemoteLyrics(track).then((updated) {
+        if (updated != null) syncTrack(updated);
+      }),
+    );
   }
 
   void _maybeStartCrossfade() {
@@ -1148,11 +1178,10 @@ class PlayerService extends ChangeNotifier {
     _crossfadeTargetIndex = null;
     _resetListenAccounting();
     _position = incomingPos;
-    _duration = (incomingDur != null && incomingDur > Duration.zero)
-        ? incomingDur
-        : null;
-    _ignoreCompleteUntil =
-        DateTime.now().add(const Duration(milliseconds: 1200));
+    _duration = (incomingDur > Duration.zero) ? incomingDur : null;
+    _ignoreCompleteUntil = DateTime.now().add(
+      const Duration(milliseconds: 1200),
+    );
     _heardNearEnd = false;
     _startPositionPoll();
     unawaited(_pollPosition());
@@ -1203,7 +1232,8 @@ class PlayerService extends ChangeNotifier {
     if (_playCounted || current == null || _isPreviewTrack(current)) return;
     final total = _duration;
     final enoughByTime = _listened.inSeconds >= 30;
-    final enoughByRatio = total != null &&
+    final enoughByRatio =
+        total != null &&
         total.inMilliseconds > 0 &&
         _listened.inMilliseconds >= total.inMilliseconds * 0.5;
     if (enoughByTime || enoughByRatio) {

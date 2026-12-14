@@ -81,10 +81,7 @@ class _AppTitleBarState extends State<AppTitleBar> with WindowListener {
                             gradient: const LinearGradient(
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
-                              colors: [
-                                Color(0xFFFFDB4D),
-                                AppTheme.mossBright,
-                              ],
+                              colors: [AppTheme.lime, AppTheme.mossBright],
                             ),
                           ),
                           child: const Icon(
@@ -184,11 +181,9 @@ class _CaptionButtonState extends State<_CaptionButton> {
     final bg = !_hover
         ? Colors.transparent
         : widget.danger
-            ? const Color(0xFFE81123)
-            : AppTheme.paper.withValues(alpha: 0.08);
-    final fg = _hover && widget.danger
-        ? Colors.white
-        : AppTheme.paperMuted;
+        ? const Color(0xFFE81123)
+        : AppTheme.paper.withValues(alpha: 0.08);
+    final fg = _hover && widget.danger ? Colors.white : AppTheme.paperMuted;
 
     return Tooltip(
       message: widget.tooltip,

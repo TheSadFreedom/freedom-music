@@ -15,6 +15,7 @@ import '../models/track.dart';
 import '../navigation/app_navigator.dart';
 import '../services/metadata_writer.dart';
 import '../widgets/library_track_picker.dart';
+import 'action_log.dart';
 import 'library_service.dart';
 import 'player_service.dart';
 
@@ -40,8 +41,7 @@ class ModHostServer {
   Future<void>? _starting;
   String? _token;
 
-  String get token =>
-      _token ?? (throw StateError('Mod host not started'));
+  String get token => _token ?? (throw StateError('Mod host not started'));
   int get port => _server?.port ?? 0;
   bool get isRunning => _server != null;
 
@@ -237,7 +237,11 @@ class ModHostServer {
       return int.tryParse('${v ?? ''}');
     }
 
-    void setString(void Function(String) assign, String? incoming, String current) {
+    void setString(
+      void Function(String) assign,
+      String? incoming,
+      String current,
+    ) {
       if (incoming == null) return;
       if (fillEmptyOnly && !isBlankMeta(current)) return;
       assign(incoming);
@@ -262,7 +266,11 @@ class ModHostServer {
     setString((v) => draft.title = v, str('title'), draft.title);
     setString((v) => draft.artist = v, str('artist'), draft.artist);
     setString((v) => draft.album = v, str('album'), draft.album);
-    setNullable((v) => draft.albumArtist = v, str('albumArtist'), draft.albumArtist);
+    setNullable(
+      (v) => draft.albumArtist = v,
+      str('albumArtist'),
+      draft.albumArtist,
+    );
     setNullable((v) => draft.producer = v, str('producer'), draft.producer);
     setString((v) => draft.genre = v, str('genre'), draft.genre);
     final year = asInt('year');
@@ -271,12 +279,17 @@ class ModHostServer {
         draft.year = year;
       }
     }
-    setInt((v) => draft.trackNumber = v, asInt('trackNumber'), draft.trackNumber);
+    setInt(
+      (v) => draft.trackNumber = v,
+      asInt('trackNumber'),
+      draft.trackNumber,
+    );
     setInt((v) => draft.trackTotal = v, asInt('trackTotal'), draft.trackTotal);
     setInt((v) => draft.discNumber = v, asInt('discNumber'), draft.discNumber);
 
     final coverUrl = str('coverUrl');
-    final coverMissing = track.coverPath == null ||
+    final coverMissing =
+        track.coverPath == null ||
         track.coverPath!.trim().isEmpty ||
         !File(track.coverPath!).existsSync();
     if (coverUrl != null && (!fillEmptyOnly || coverMissing)) {
@@ -344,12 +357,7 @@ class ModHostServer {
       );
       await MetadataWriter.write(
         stub,
-        MetadataDraft(
-          title: t,
-          artist: a,
-          album: al,
-          genre: 'Unknown',
-        ),
+        MetadataDraft(title: t, artist: a, album: al, genre: 'Unknown'),
         paths: paths,
       );
     } catch (_) {
@@ -366,11 +374,21 @@ class ModHostServer {
       }
     }
     if (found == null) {
+      ActionLog.record(
+        'audio.import',
+        detail: 'via=mod path=$normalized',
+        error: 'Track not found after scan',
+      );
       throw const ModRpcError(
         code: -32005,
         message: 'Track not found after scan',
       );
     }
+    ActionLog.record(
+      'audio.import',
+      subject: 'track=${found.artist} - ${found.displayTitle}',
+      detail: 'via=mod',
+    );
     return ImportFileResult(
       trackKey: found.trackKey,
       title: found.displayTitle,
@@ -404,9 +422,7 @@ class ModHostServer {
     Map<String, String>? headers;
     final rawHeaders = params['headers'];
     if (rawHeaders is Map) {
-      headers = {
-        for (final e in rawHeaders.entries) '${e.key}': '${e.value}',
-      };
+      headers = {for (final e in rawHeaders.entries) '${e.key}': '${e.value}'};
     }
     await player.playRemote(
       uri,
@@ -491,6 +507,8 @@ class ModHostServer {
         beforeRelock: (track) {
           player.syncTrack(track, oldTrackKey: oldKey);
         },
+        resumeAfter: false,
+        trackKeys: [oldKey],
       );
     } finally {
       library.unlockAudioForWrite = prevUnlock;
@@ -499,6 +517,12 @@ class ModHostServer {
     await MetadataWriter.deleteReplacedAudioFiles(
       oldPaths: [...oldPaths, downloaded.path],
       keepPaths: updated.filePaths,
+    );
+    // library.replaceTrackAudioFile уже пишет audio.replace; помечаем источник.
+    ActionLog.record(
+      'audio.replace',
+      subject: 'track=${updated.displayArtist} - ${updated.displayTitle}',
+      detail: 'via=mod',
     );
     return ImportFileResult(
       trackKey: updated.trackKey,

@@ -9,7 +9,7 @@ import '../theme/app_theme.dart';
 const _kYellow = AppTheme.lime;
 const _kCard = AppTheme.inkLift;
 const _kCardLift = AppTheme.ink;
-const _kTrack = Color(0xFF3A5560);
+const _kTrack = Color(0xFF3A3A3A);
 
 /// Floating graphic EQ card styled like Yandex Music.
 class EqualizerPanel extends StatefulWidget {
@@ -146,9 +146,11 @@ class _EqualizerPanelState extends State<EqualizerPanel> {
                                       onChanged: player.setEqualizerLevel,
                                     ),
                                   ),
-                                  for (var i = 0;
-                                      i < EqualizerState.bandCount;
-                                      i++)
+                                  for (
+                                    var i = 0;
+                                    i < EqualizerState.bandCount;
+                                    i++
+                                  )
                                     Expanded(
                                       child: _EqSlider(
                                         label: EqualizerState.bandLabels[i],
@@ -305,8 +307,9 @@ class _SoundSettingsCard extends StatelessWidget {
                         entry.name,
                         style: GoogleFonts.figtree(
                           color: Colors.white,
-                          fontWeight:
-                              selected ? FontWeight.w700 : FontWeight.w500,
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
                           fontSize: 15,
                         ),
                       ),

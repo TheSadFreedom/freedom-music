@@ -54,7 +54,7 @@ class _TrackCoverPlayState extends State<TrackCoverPlay> {
       onEnter: (_) {
         final scrolling =
             Scrollable.maybeOf(context)?.position.isScrollingNotifier.value ??
-                false;
+            false;
         if (scrolling || _hover) return;
         setState(() => _hover = true);
       },

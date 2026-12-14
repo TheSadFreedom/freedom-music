@@ -6,11 +6,7 @@ import '../utils/breakpoints.dart';
 
 /// Large page title matching the Chart header style.
 class ScreenTitle extends StatelessWidget {
-  const ScreenTitle({
-    super.key,
-    required this.title,
-    this.trailing,
-  });
+  const ScreenTitle({super.key, required this.title, this.trailing});
 
   final String title;
   final Widget? trailing;

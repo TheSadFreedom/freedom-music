@@ -71,9 +71,27 @@ class MetadataDraft {
   bool removeCover;
 }
 
+/// Ошибка замены аудиофайла с указанием шага.
+class ReplaceAudioException implements Exception {
+  ReplaceAudioException(this.step, [this.cause]);
+
+  /// Краткое имя шага: «копирование», «перенос метаданных», …
+  final String step;
+  final Object? cause;
+
+  @override
+  String toString() {
+    final detail = cause == null ? '' : '\n\n$cause';
+    return 'Не удалось выполнить шаг «$step».$detail';
+  }
+}
+
 class MetadataWriter {
-  /// Подменяет аудиофайл: старые файлы удаляются, метаданные [track] сохраняются.
-  /// В индексе остаётся ровно один путь.
+  /// Подменяет аудиофайл:
+  /// 1) копия нового файла рядом со старым;
+  /// 2) метаданные из библиотеки/[track] пишутся в копию;
+  /// 3) старые файлы удаляются;
+  /// 4) копия переименовывается в `Артист - Название Заметка.ext`.
   static Future<Track> replaceAudioFile({
     required Track track,
     required String pickedPath,
@@ -83,29 +101,46 @@ class MetadataWriter {
       for (final path in track.filePaths) p.normalize(path),
     }.toList(growable: false);
     if (oldPaths.isEmpty) {
-      throw StateError('У трека нет файлов на диске');
+      throw ReplaceAudioException('подготовка', 'У трека нет файлов на диске');
     }
 
     var pickedFile = File(p.normalize(pickedPath));
     if (!await pickedFile.exists()) {
-      throw FileSystemException('Файл не найден', pickedFile.path);
+      throw ReplaceAudioException(
+        'подготовка',
+        'Выбранный файл не найден:\n${pickedFile.path}',
+      );
     }
-    // Скачанный AAC под видом .mp3 ломает updateMetadata — чиним расширение.
-    pickedFile = await ensureAudioExtension(pickedFile);
+
+    try {
+      // Скачанный AAC под видом .mp3 ломает updateMetadata — чиним расширение.
+      pickedFile = await ensureAudioExtension(pickedFile);
+    } catch (e) {
+      throw ReplaceAudioException('определение формата файла', e);
+    }
     final picked = p.normalize(pickedFile.path);
     if (oldPaths.any((path) => p.equals(path, picked))) {
-      throw StateError('Выбран тот же файл');
+      throw ReplaceAudioException(
+        'подготовка',
+        'Выбран тот же файл, что уже у трека',
+      );
     }
 
     final primaryOld = oldPaths.first;
-    // Обложку читаем до перезаписи primary — потом старого файла может не быть.
+    // Обложку читаем, пока старый файл ещё на месте.
     final cover = await _coverForReplace(track, primaryOld);
 
-    final workingPath = await _overwritePrimaryAudio(
-      picked: picked,
-      primaryOld: primaryOld,
-      musicDir: paths.musicDir,
-    );
+    // 1) Копия рядом со старым.
+    late final String stagingPath;
+    try {
+      stagingPath = await _copyBesidePrimary(
+        picked: picked,
+        primaryOld: primaryOld,
+        musicDir: paths.musicDir,
+      );
+    } catch (e) {
+      throw ReplaceAudioException('копирование нового файла', e);
+    }
 
     final draft = MetadataDraft.fromTrack(track);
     if (cover != null) {
@@ -113,45 +148,82 @@ class MetadataWriter {
       draft.coverMime = cover.mime;
     }
 
-    final base = track.copyWith(filePaths: [workingPath]);
-    Track tagged;
+    final staged = track.copyWith(filePaths: [stagingPath]);
+    late final Track tagged;
     try {
-      tagged = await write(base, draft, paths: paths);
+      // 2) Метаданные из старого трека → в новый файл.
+      tagged = await write(staged, draft, paths: paths);
     } catch (e) {
-      // Isolate.run может отдать RemoteError вместо исходного типа.
-      final msg = e.toString();
-      final parserFailed = e is MetadataParserException ||
-          e is NoMetadataParserException ||
-          msg.contains('MetadataParserException') ||
-          msg.contains('NoMetadataParserException') ||
-          msg.contains('No available parser');
-      if (!parserFailed) {
-        // Откат только нового пути (старые ещё на диске до cleanup ниже).
-        if (!oldPaths.any((path) => p.equals(path, workingPath))) {
-          await _deleteWithRetries(File(workingPath));
-        }
-        rethrow;
-      }
-      // Плеер часто играет raw AAC/ADTS, который теггер не знает —
-      // метаданные остаются в БД/кэше обложки.
-      tagged = await _applyDraftWithoutFileTags(base, draft, paths: paths);
+      await _deleteWithRetries(File(stagingPath));
+      throw ReplaceAudioException('перенос метаданных', e);
     }
 
-    // Старые файлы и хвост download — только после успешной подмены.
-    await deleteReplacedAudioFiles(
-      oldPaths: [...oldPaths, picked],
-      keepPaths: [workingPath],
-    );
+    // 3) Удалить старые файлы (staging ещё нужен).
+    try {
+      await deleteReplacedAudioFiles(
+        oldPaths: oldPaths,
+        keepPaths: [stagingPath],
+      );
+      final leftover = <String>[];
+      for (final path in oldPaths) {
+        if (p.equals(path, stagingPath)) continue;
+        if (await File(path).exists()) leftover.add(path);
+      }
+      if (leftover.isNotEmpty) {
+        throw StateError(
+          'Файл всё ещё занят или не удалился:\n${leftover.join('\n')}',
+        );
+      }
+    } catch (e) {
+      throw ReplaceAudioException('удаление старого файла', e);
+    }
+
+    // 4) Переименовать в «Артист - Название Заметка».
+    late final String finalPath;
+    try {
+      final renamed = await renameFilesToMetadata(
+        tagged.copyWith(filePaths: [stagingPath]),
+        musicDir: paths.musicDir,
+      );
+      finalPath = renamed.filePaths.isNotEmpty
+          ? p.normalize(renamed.filePaths.first)
+          : stagingPath;
+
+      final ext = p.extension(finalPath);
+      final desired = p.normalize(
+        p.join(
+          p.dirname(finalPath),
+          '${fileNameFromMetadata(artist: track.displayArtist, title: track.displayTitle, note: track.displayNote)}$ext',
+        ),
+      );
+      // Если целевое имя свободно, а мы всё ещё на .fmnew_ — явная ошибка.
+      if (p.equals(finalPath, stagingPath) &&
+          !p.equals(desired, stagingPath) &&
+          !await File(desired).exists()) {
+        throw StateError('Не удалось переименовать в:\n${p.basename(desired)}');
+      }
+    } catch (e) {
+      throw ReplaceAudioException('переименование нового файла', e);
+    }
+
+    // Убрать исходник выбора, если он ещё лежит отдельно.
+    try {
+      await deleteReplacedAudioFiles(
+        oldPaths: [picked],
+        keepPaths: [finalPath],
+      );
+    } catch (e) {
+      throw ReplaceAudioException('удаление исходного выбранного файла', e);
+    }
 
     int? durationMs = track.durationMs;
     try {
-      final meta = readMetadata(File(workingPath), getImage: false);
+      final meta = readMetadata(File(finalPath), getImage: false);
       durationMs = meta.duration?.inMilliseconds ?? durationMs;
     } catch (_) {}
 
-    // Жёстко: старая личность трека + один путь (скан не должен подтянуть дубликаты).
     return track.copyWith(
-      filePaths: [workingPath],
+      filePaths: [finalPath],
       durationMs: durationMs,
       coverPath: tagged.coverPath,
     );
@@ -352,88 +424,35 @@ class MetadataWriter {
     return s;
   }
 
-  /// Кладёт [picked] на место primary (то же имя) или рядом при другом расширении.
-  /// Удаление старых путей — снаружи, после записи метаданных.
-  static Future<String> _overwritePrimaryAudio({
+  /// Копирует [picked] рядом с [primaryOld] под временным именем `*.fmnew_*`.
+  static Future<String> _copyBesidePrimary({
     required String picked,
     required String primaryOld,
     required String musicDir,
   }) async {
-    final src = File(picked);
     final oldNorm = p.normalize(primaryOld);
     final pickedNorm = p.normalize(picked);
-    if (p.equals(pickedNorm, oldNorm)) return oldNorm;
-
     final musicRoot = p.normalize(musicDir);
     final destDir = p.isWithin(musicRoot, oldNorm)
         ? p.dirname(oldNorm)
         : musicRoot;
     await Directory(destDir).create(recursive: true);
 
-    final oldExt = p.extension(oldNorm).toLowerCase();
     final newExt = p.extension(pickedNorm).toLowerCase();
     final safeExt = newExt.isEmpty ? '.mp3' : newExt;
-
-    if (oldExt == safeExt) {
-      final staging = File(
-        p.join(
-          destDir,
-          '${p.basenameWithoutExtension(oldNorm)}.fmreplace$safeExt',
-        ),
-      );
-      if (await staging.exists()) {
-        await _deleteWithRetries(staging);
-      }
-      try {
-        await src.rename(staging.path);
-      } catch (_) {
-        await src.copy(staging.path);
-        try {
-          await src.delete();
-        } catch (_) {}
-      }
-
-      final dest = File(oldNorm);
-      if (await dest.exists()) {
-        final removed = await _deleteWithRetries(dest);
-        if (!removed) {
-          try {
-            await staging.delete();
-          } catch (_) {}
-          throw FileSystemException(
-            'Не удалось удалить старый файл для замены',
-            oldNorm,
-          );
-        }
-      }
-      await staging.rename(oldNorm);
-      return oldNorm;
-    }
-
-    // Другое расширение — новый файл рядом со старым именем.
-    var dest = p.join(
-      destDir,
-      '${p.basenameWithoutExtension(oldNorm)}$safeExt',
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    final staging = p.normalize(
+      p.join(
+        destDir,
+        '${p.basenameWithoutExtension(oldNorm)}.fmnew_$stamp$safeExt',
+      ),
     );
-    dest = p.normalize(dest);
-    if (p.equals(dest, oldNorm) || await File(dest).exists()) {
-      final stamp = DateTime.now().millisecondsSinceEpoch;
-      dest = p.normalize(
-        p.join(
-          destDir,
-          '${p.basenameWithoutExtension(oldNorm)}_$stamp$safeExt',
-        ),
-      );
+
+    if (await File(staging).exists()) {
+      await _deleteWithRetries(File(staging));
     }
-    try {
-      await src.rename(dest);
-    } catch (_) {
-      await src.copy(dest);
-      try {
-        await src.delete();
-      } catch (_) {}
-    }
-    return dest;
+    await File(pickedNorm).copy(staging);
+    return staging;
   }
 
   static Future<bool> _deleteWithRetries(File file) async {
@@ -488,13 +507,14 @@ class MetadataWriter {
       '.webp' => 'image/webp',
       '.gif' => 'image/gif',
       '.jpg' || '.jpeg' => 'image/jpeg',
-      _ => bytes.length >= 8 &&
-              bytes[0] == 0x89 &&
-              bytes[1] == 0x50 &&
-              bytes[2] == 0x4E &&
-              bytes[3] == 0x47
-          ? 'image/png'
-          : 'image/jpeg',
+      _ =>
+        bytes.length >= 8 &&
+                bytes[0] == 0x89 &&
+                bytes[1] == 0x50 &&
+                bytes[2] == 0x4E &&
+                bytes[3] == 0x47
+            ? 'image/png'
+            : 'image/jpeg',
     };
   }
 
@@ -649,7 +669,9 @@ class MetadataWriter {
         // be cleared or the writer writes the old genre back.
         final blankGenre = isBlankMeta(genre);
         final genreParts = splitGenres(genre);
-        tag.setGenres(blankGenre || genreParts.isEmpty ? <String>[] : genreParts);
+        tag.setGenres(
+          blankGenre || genreParts.isEmpty ? <String>[] : genreParts,
+        );
         if (tag is Mp3Metadata && blankGenre) {
           tag.contentType = null;
         }
@@ -798,8 +820,8 @@ String? readFileLeadArtist(String path) {
     final tag = readAllMetadata(File(path), getImage: false);
     return switch (tag) {
       Mp3Metadata meta => storedPeople(
-          meta.leadPerformer ?? meta.originalArtist,
-        ),
+        meta.leadPerformer ?? meta.originalArtist,
+      ),
       VorbisMetadata meta => storedPeople(_firstNonEmpty(meta.artist)),
       ApeMetadata meta => storedPeople(meta.artist),
       _ => null,
@@ -938,7 +960,8 @@ void writeMp3SideFrames(String path, {String? producer, String? note}) {
       final description = id == 'TXXX'
           ? _txxxDescription(bytes, offset + 10, size)?.toLowerCase()
           : null;
-      final drop = id == 'COMM' ||
+      final drop =
+          id == 'COMM' ||
           id == 'TIPL' ||
           id == 'IPLS' ||
           description == 'producer' ||

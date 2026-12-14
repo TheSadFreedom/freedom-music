@@ -17,13 +17,10 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final settings = SettingsService(prefs);
 
-    expect(
-      settings.exportArtistPhotoPaths(),
-      {
-        'alpha': r'D:\photos\alpha.jpg',
-        'beta': r'D:\photos\beta.jpg',
-      },
-    );
+    expect(settings.exportArtistPhotoPaths(), {
+      'alpha': r'D:\photos\alpha.jpg',
+      'beta': r'D:\photos\beta.jpg',
+    });
   });
 
   test('replaceArtistPhotoPaths restores photos as manual', () async {
@@ -34,9 +31,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final settings = SettingsService(prefs);
 
-    await settings.replaceArtistPhotoPaths({
-      'new': r'D:\new.jpg',
-    });
+    await settings.replaceArtistPhotoPaths({'new': r'D:\new.jpg'});
 
     expect(settings.exportArtistPhotoPaths(), {'new': r'D:\new.jpg'});
     expect(settings.isArtistPhotoManual('new'), isTrue);

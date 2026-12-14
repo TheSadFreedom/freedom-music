@@ -92,12 +92,7 @@ class GeniusApiClient {
     final label = _noteText(note);
     final base = a.isEmpty ? t : (t.isEmpty ? a : '$a - $t');
     final query = label == null ? base : '$base $label'.trim();
-    final songId = await _searchSongId(
-      query,
-      artist: a,
-      title: t,
-      note: label,
-    );
+    final songId = await _searchSongId(query, artist: a, title: t, note: label);
     if (songId == null) return null;
     return _fetchSong(songId);
   }
@@ -138,8 +133,7 @@ class GeniusApiClient {
 
       final songTitle = _matchKey('${result['title'] ?? ''}');
       final primary = result['primary_artist'];
-      final primaryName =
-          primary is Map ? '${primary['name'] ?? ''}' : '';
+      final primaryName = primary is Map ? '${primary['name'] ?? ''}' : '';
       final songArtist = _matchKey(
         primaryName.isNotEmpty
             ? primaryName
@@ -160,9 +154,8 @@ class GeniusApiClient {
       if (wantArtist.isNotEmpty && artistScore == 0) continue;
 
       // Note boosts rank but is not required (many notes are not in Genius titles).
-      final noteBonus = wantNote.isNotEmpty && _titleHasNote(songTitle, wantNote)
-          ? 8
-          : 0;
+      final noteBonus =
+          wantNote.isNotEmpty && _titleHasNote(songTitle, wantNote) ? 8 : 0;
       final score = titleScore * 10 + artistScore + noteBonus;
       if (score > bestScore) {
         bestScore = score;
@@ -249,11 +242,9 @@ class GeniusApiClient {
   }
 
   Future<GeniusApiHit?> _fetchSong(int songId) async {
-    final uri = Uri.https(
-      'api.genius.com',
-      '/songs/$songId',
-      {'text_format': 'plain'},
-    );
+    final uri = Uri.https('api.genius.com', '/songs/$songId', {
+      'text_format': 'plain',
+    });
     final json = await _getJson(uri);
     if (json == null) return null;
     final response = json['response'];
@@ -295,9 +286,11 @@ class GeniusApiClient {
         albumArtist = _clean('${aa['name'] ?? ''}');
       }
       albumArtist ??= _clean('${albumRaw['artist_name'] ?? ''}');
-      trackNumber = _positive(song['album_track_number']) ??
+      trackNumber =
+          _positive(song['album_track_number']) ??
           _positive(albumRaw['track_number']);
-      trackTotal = _positive(albumRaw['tracks_count']) ??
+      trackTotal =
+          _positive(albumRaw['tracks_count']) ??
           _positive(albumRaw['song_count']);
       discNumber = _positive(song['album_disc_number']);
 
@@ -311,7 +304,8 @@ class GeniusApiClient {
           final songObj = item['song'] is Map ? item['song'] as Map : item;
           final sid = songObj['id'];
           if (sid != id) continue;
-          trackNumber ??= _positive(item['number']) ??
+          trackNumber ??=
+              _positive(item['number']) ??
               _positive(item['track_number']) ??
               (i + 1);
           discNumber ??=
@@ -367,15 +361,11 @@ class GeniusApiClient {
 
     final all = <Map>[];
     for (var page = 1; page <= 20; page++) {
-      final uri = Uri.https(
-        'api.genius.com',
-        '/albums/$albumId/tracks',
-        {
-          'per_page': '50',
-          'page': '$page',
-          'text_format': 'plain',
-        },
-      );
+      final uri = Uri.https('api.genius.com', '/albums/$albumId/tracks', {
+        'per_page': '50',
+        'page': '$page',
+        'text_format': 'plain',
+      });
       final json = await _getJson(uri);
       if (json == null) break;
       final response = json['response'];

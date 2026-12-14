@@ -10,7 +10,7 @@ import '../theme/app_theme.dart';
 import '../widgets/app_bottom_sheet.dart';
 import '../widgets/lyrics_view.dart';
 
-const _kYellow = Color(0xFFFFDB4D);
+const _kYellow = AppTheme.lime;
 
 /// Pick a user playlist (or create one) and add [track] to it.
 Future<void> addTrackToPlaylist(BuildContext context, Track track) async {
@@ -114,7 +114,7 @@ Future<String?> _askPlaylistName(BuildContext context) async {
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.62),
     builder: (ctx) => AlertDialog(
-      backgroundColor: const Color(0xFF1A2220),
+      backgroundColor: AppTheme.inkLift,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       title: Text(
         'Новый плейлист',

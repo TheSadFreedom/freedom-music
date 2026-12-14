@@ -38,9 +38,7 @@ void ensureWritableTemp(String fallbackDir) {
 }
 
 bool _probeWrite(String dirPath) {
-  final probe = File(
-    p.join(dirPath, 'freedom_music_temp_probe_$pid.tmp'),
-  );
+  final probe = File(p.join(dirPath, 'freedom_music_temp_probe_$pid.tmp'));
   try {
     probe.writeAsStringSync('ok', flush: true);
     probe.deleteSync();
@@ -65,8 +63,11 @@ typedef _SetEnvironmentVariableWDart = int Function(
 bool _setEnv(String name, String value) {
   try {
     final kernel32 = DynamicLibrary.open('kernel32.dll');
-    final set = kernel32.lookupFunction<_SetEnvironmentVariableWNative,
-        _SetEnvironmentVariableWDart>('SetEnvironmentVariableW');
+    final set = kernel32
+        .lookupFunction<
+          _SetEnvironmentVariableWNative,
+          _SetEnvironmentVariableWDart
+        >('SetEnvironmentVariableW');
     final n = name.toNativeUtf16();
     final v = value.toNativeUtf16();
     try {

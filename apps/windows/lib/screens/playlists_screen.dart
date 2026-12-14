@@ -29,7 +29,7 @@ import '../widgets/track_tile.dart';
 import 'folder_tracks_screen.dart';
 import 'genres_screen.dart';
 
-const _yellow = Color(0xFFFFDB4D);
+const _yellow = AppTheme.lime;
 
 class PlaylistsScreen extends StatelessWidget {
   const PlaylistsScreen({super.key});
@@ -50,101 +50,93 @@ class PlaylistsScreen extends StatelessWidget {
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.only(bottom: 72),
-            children: [
-              _SectionTitle(
-                title: 'Системные',
-                onTap: () => _openGrid(
-                  context,
-                  title: 'Системные',
-                  items: [
-                    for (final pl in system)
-                      _itemForPlaylist(
-                        context,
-                        pl,
-                        count: pl.trackCount,
-                      ),
-                  ],
-                ),
-              ),
-              _CoverCarousel(
-                items: [
-                  for (final pl in system)
-                    _itemForPlaylist(
+                children: [
+                  _SectionTitle(
+                    title: 'Системные',
+                    onTap: () => _openGrid(
                       context,
-                      pl,
-                      count: pl.trackCount,
+                      title: 'Системные',
+                      items: [
+                        for (final pl in system)
+                          _itemForPlaylist(context, pl, count: pl.trackCount),
+                      ],
                     ),
-                ],
-              ),
-              _SectionTitle(
-                title: 'Мои',
-                onTap: mine.isEmpty
-                    ? null
-                    : () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const _MyPlaylistsScreen(),
+                  ),
+                  _CoverCarousel(
+                    items: [
+                      for (final pl in system)
+                        _itemForPlaylist(context, pl, count: pl.trackCount),
+                    ],
+                  ),
+                  _SectionTitle(
+                    title: 'Мои',
+                    onTap: mine.isEmpty
+                        ? null
+                        : () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const _MyPlaylistsScreen(),
+                            ),
                           ),
-                        ),
-              ),
-              if (mine.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-                  child: Text(
-                    'Своих плейлистов пока нет.',
-                    style: GoogleFonts.figtree(color: AppTheme.paperMuted),
                   ),
-                )
-              else
-                _CoverCarousel(
-                  items: [
-                    for (final pl in mine)
-                      _itemForPlaylist(
-                        context,
-                        pl,
-                        count: pl.trackCount,
-                        onRename: () => _rename(context, pl),
-                        onDelete: () => library.deletePlaylist(pl.id),
+                  if (mine.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                      child: Text(
+                        'Своих плейлистов пока нет.',
+                        style: GoogleFonts.figtree(color: AppTheme.paperMuted),
                       ),
+                    )
+                  else
+                    _CoverCarousel(
+                      items: [
+                        for (final pl in mine)
+                          _itemForPlaylist(
+                            context,
+                            pl,
+                            count: pl.trackCount,
+                            onRename: () => _rename(context, pl),
+                            onDelete: () => library.deletePlaylist(pl.id),
+                          ),
+                      ],
+                    ),
+                  if (genres.isNotEmpty) ...[
+                    _SectionTitle(
+                      title: 'Жанры',
+                      onTap: () => _openGrid(
+                        context,
+                        title: 'Жанры',
+                        items: [
+                          for (final entry in genres.entries)
+                            _itemForGenre(context, entry.key, entry.value),
+                        ],
+                      ),
+                    ),
+                    _CoverCarousel(
+                      items: [
+                        for (final entry in genres.entries)
+                          _itemForGenre(context, entry.key, entry.value),
+                      ],
+                    ),
                   ],
-                ),
-              if (genres.isNotEmpty) ...[
-                _SectionTitle(
-                  title: 'Жанры',
-                  onTap: () => _openGrid(
-                    context,
-                    title: 'Жанры',
-                    items: [
-                      for (final entry in genres.entries)
-                        _itemForGenre(context, entry.key, entry.value),
-                    ],
-                  ),
-                ),
-                _CoverCarousel(
-                  items: [
-                    for (final entry in genres.entries)
-                      _itemForGenre(context, entry.key, entry.value),
+                  if (folders.isNotEmpty) ...[
+                    _SectionTitle(
+                      title: 'По папкам',
+                      onTap: () => _openGrid(
+                        context,
+                        title: 'По папкам',
+                        items: [
+                          for (final entry in folders.entries)
+                            _itemForFolder(context, entry.key, entry.value),
+                        ],
+                      ),
+                    ),
+                    _CoverCarousel(
+                      items: [
+                        for (final entry in folders.entries)
+                          _itemForFolder(context, entry.key, entry.value),
+                      ],
+                    ),
                   ],
-                ),
-              ],
-              if (folders.isNotEmpty) ...[
-                _SectionTitle(
-                  title: 'По папкам',
-                  onTap: () => _openGrid(
-                    context,
-                    title: 'По папкам',
-                    items: [
-                      for (final entry in folders.entries)
-                        _itemForFolder(context, entry.key, entry.value),
-                    ],
-                  ),
-                ),
-                _CoverCarousel(
-                  items: [
-                    for (final entry in folders.entries)
-                      _itemForFolder(context, entry.key, entry.value),
-                  ],
-                ),
-              ],
                 ],
               ),
             ),
@@ -160,21 +152,20 @@ class PlaylistsScreen extends StatelessWidget {
   }
 
   List<Playlist> _systemPlaylists(List<Playlist> playlists) {
-    final system = playlists
-        .where((p) => p.isSystem && !p.isMetaCatalog)
-        .toList()
-      ..sort((a, b) {
-        int rank(Playlist p) {
-          if (p.isNew) return 0;
-          if (p.isCloud) return 1;
-          if (p.isVerified) return 2;
-          if (p.isUnverified) return 3;
-          if (p.isTrash) return 4;
-          return 5;
-        }
+    final system =
+        playlists.where((p) => p.isSystem && !p.isMetaCatalog).toList()
+          ..sort((a, b) {
+            int rank(Playlist p) {
+              if (p.isNew) return 0;
+              if (p.isCloud) return 1;
+              if (p.isVerified) return 2;
+              if (p.isUnverified) return 3;
+              if (p.isTrash) return 4;
+              return 5;
+            }
 
-        return rank(a).compareTo(rank(b));
-      });
+            return rank(a).compareTo(rank(b));
+          });
     return system;
   }
 
@@ -315,7 +306,7 @@ class PlaylistsScreen extends StatelessWidget {
   Color _systemIconColor(Playlist playlist) {
     if (playlist.isTrash) return AppTheme.paperMuted;
     if (playlist.isNew) return _yellow;
-    if (playlist.isCloud) return const Color(0xFF7EC8FF);
+    if (playlist.isCloud) return AppTheme.mossBright;
     if (playlist.isIncomplete) return AppTheme.lime;
     if (playlist.isNoProducer) return AppTheme.mossBright;
     if (playlist.isMissingGenre) return _yellow;
@@ -428,8 +419,9 @@ class _SectionTitle extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 10),
       child: InkWell(
-        mouseCursor:
-            onTap == null ? SystemMouseCursors.basic : SystemMouseCursors.click,
+        mouseCursor: onTap == null
+            ? SystemMouseCursors.basic
+            : SystemMouseCursors.click,
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
         child: Row(
@@ -503,8 +495,10 @@ class _CoverCarouselState extends State<_CoverCarousel> {
   void _page(bool forward) {
     if (!_controller.hasClients) return;
     final delta = forward ? 320.0 : -320.0;
-    final target = (_controller.offset + delta)
-        .clamp(0.0, _controller.position.maxScrollExtent);
+    final target = (_controller.offset + delta).clamp(
+      0.0,
+      _controller.position.maxScrollExtent,
+    );
     _controller.animateTo(
       target,
       duration: const Duration(milliseconds: 280),
@@ -607,11 +601,7 @@ class _CoverCard extends StatelessWidget {
     final systemKind = item.systemKind;
     Widget cover;
     if (path != null && File(path).existsSync()) {
-      cover = fileCover(
-        context,
-        path,
-        logicalSize: width ?? 180,
-      );
+      cover = fileCover(context, path, logicalSize: width ?? 180);
     } else if (item.mosaic.isNotEmpty) {
       cover = PlaylistCoverMosaic(paths: item.mosaic);
     } else if (systemKind != null) {
@@ -628,10 +618,7 @@ class _CoverCard extends StatelessWidget {
       final playlistId = item.playlistId;
       cover = playlistId == null
           ? fallback
-          : PlaylistMosaicLoader(
-              playlistId: playlistId,
-              fallback: fallback,
-            );
+          : PlaylistMosaicLoader(playlistId: playlistId, fallback: fallback);
     }
 
     return InkWell(
@@ -855,14 +842,16 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _future ??=
-        context.read<LibraryService>().playlistTracks(widget.playlistId);
+    _future ??= context.read<LibraryService>().playlistTracks(
+      widget.playlistId,
+    );
   }
 
   void _reload() {
     setState(() {
-      _future =
-          context.read<LibraryService>().playlistTracks(widget.playlistId);
+      _future = context.read<LibraryService>().playlistTracks(
+        widget.playlistId,
+      );
     });
   }
 
@@ -911,8 +900,8 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
           final filtered = _query.trim().isEmpty
               ? tracks
               : tracks
-                  .where((t) => t.matchesQuery(_query))
-                  .toList(growable: false);
+                    .where((t) => t.matchesQuery(_query))
+                    .toList(growable: false);
 
           return CustomScrollView(
             slivers: [
@@ -933,10 +922,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                       onPressed: tracks.isEmpty
                           ? null
                           : () async {
-                              await emptyTrash(
-                                context,
-                                count: tracks.length,
-                              );
+                              await emptyTrash(context, count: tracks.length);
                               if (mounted) _reload();
                             },
                       child: Text(
@@ -944,7 +930,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                         style: GoogleFonts.figtree(
                           color: tracks.isEmpty
                               ? AppTheme.paperMuted.withValues(alpha: 0.35)
-                              : const Color(0xFFFF8A80),
+                              : AppTheme.ember,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -974,9 +960,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                   onShuffle: tracks.isEmpty
                       ? null
                       : () => player.playTracks(tracks, shuffle: true),
-                  onEditCover: isSystem
-                      ? null
-                      : () => _editCover(context, pl),
+                  onEditCover: isSystem ? null : () => _editCover(context, pl),
                   onEditDescription: isSystem
                       ? null
                       : () => _editDescription(context, pl),
@@ -1015,53 +999,50 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                       isTrash
                           ? 'Корзина пуста.'
                           : isNew
-                              ? 'Новых треков за ${Playlist.newTrackDays} дней нет.'
-                              : isCloud
-                                  ? 'В «Облаке» пока пусто.'
-                                  : 'Плейлист пуст.',
+                          ? 'Новых треков за ${Playlist.newTrackDays} дней нет.'
+                          : isCloud
+                          ? 'В «Облаке» пока пусто.'
+                          : 'Плейлист пуст.',
                       style: GoogleFonts.figtree(color: AppTheme.paperMuted),
                     ),
                   ),
                 )
               else
                 SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final track = filtered[index];
-                      final playIndex = tracks.indexOf(track);
-                      return _PlaylistTrackRow(
-                        track: track,
-                        isTrash: isTrash,
-                        isNew: isNew,
-                        onPlay: () => player.playTracks(
-                          tracks,
-                          startIndex: playIndex < 0 ? 0 : playIndex,
-                        ),
-                        onRemove: !canEditTracks
-                            ? null
-                            : () async {
-                                await library.removeFromPlaylist(
-                                  pl.id,
-                                  track.trackKey,
-                                );
-                                _reload();
-                              },
-                        onRestore: isTrash
-                            ? () async {
-                                await restoreTrackFromTrash(context, track);
-                                _reload();
-                              }
-                            : null,
-                        onDeleteForever: isTrash || isNew || pl.isMetaCatalog
-                            ? () async {
-                                await deleteTrackForever(context, track);
-                                _reload();
-                              }
-                            : null,
-                      );
-                    },
-                    childCount: filtered.length,
-                  ),
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    final track = filtered[index];
+                    final playIndex = tracks.indexOf(track);
+                    return _PlaylistTrackRow(
+                      track: track,
+                      isTrash: isTrash,
+                      isNew: isNew,
+                      onPlay: () => player.playTracks(
+                        tracks,
+                        startIndex: playIndex < 0 ? 0 : playIndex,
+                      ),
+                      onRemove: !canEditTracks
+                          ? null
+                          : () async {
+                              await library.removeFromPlaylist(
+                                pl.id,
+                                track.trackKey,
+                              );
+                              _reload();
+                            },
+                      onRestore: isTrash
+                          ? () async {
+                              await restoreTrackFromTrash(context, track);
+                              _reload();
+                            }
+                          : null,
+                      onDeleteForever: isTrash || isNew || pl.isMetaCatalog
+                          ? () async {
+                              await deleteTrackForever(context, track);
+                              _reload();
+                            }
+                          : null,
+                    );
+                  }, childCount: filtered.length),
                 ),
               const SliverToBoxAdapter(child: SizedBox(height: 48)),
             ],
@@ -1141,10 +1122,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Название'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-        ),
+        content: TextField(controller: controller, autofocus: true),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -1258,8 +1236,10 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
     );
 
     if (selected == null) return;
-    final result =
-        await library.addToPlaylist(widget.playlistId, selected.trackKey);
+    final result = await library.addToPlaylist(
+      widget.playlistId,
+      selected.trackKey,
+    );
     if (!mounted) return;
     if (result == LibraryService.addLimit) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1319,8 +1299,9 @@ class _PlaylistHeader extends StatelessWidget {
     );
 
     final info = Column(
-      crossAxisAlignment:
-          wide ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+      crossAxisAlignment: wide
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
       children: [
         Text(
           playlist.isSystem ? 'Системный плейлист' : 'Плейлист',
@@ -1360,20 +1341,20 @@ class _PlaylistHeader extends StatelessWidget {
             child: Text(
               (playlist.description == null || playlist.description!.isEmpty)
                   ? (isTrash
-                      ? 'Удалённые треки скрыты из библиотеки'
-                      : isNew
-                          ? 'Автоматически за последние ${Playlist.newTrackDays} дней'
-                          : isIncomplete
-                              ? Playlist.missingMetadataDescription
-                              : isNoProducer
-                                  ? Playlist.missingProducerDescription
-                                  : isMissingGenre
-                                      ? Playlist.missingGenreDescription
-                                      : isMissingLyrics
-                                          ? Playlist.missingLyricsDescription
-                                          : isMetadataReady
-                                              ? Playlist.metadataReadyDescription
-                                              : 'Добавить описание...')
+                        ? 'Удалённые треки скрыты из библиотеки'
+                        : isNew
+                        ? 'Автоматически за последние ${Playlist.newTrackDays} дней'
+                        : isIncomplete
+                        ? Playlist.missingMetadataDescription
+                        : isNoProducer
+                        ? Playlist.missingProducerDescription
+                        : isMissingGenre
+                        ? Playlist.missingGenreDescription
+                        : isMissingLyrics
+                        ? Playlist.missingLyricsDescription
+                        : isMetadataReady
+                        ? Playlist.metadataReadyDescription
+                        : 'Добавить описание...')
                   : playlist.description!,
               textAlign: wide ? TextAlign.left : TextAlign.center,
               style: GoogleFonts.figtree(
@@ -1388,18 +1369,18 @@ class _PlaylistHeader extends StatelessWidget {
           isTrash
               ? '${playlist.trackCount} треков в корзине'
               : isNew
-                  ? '${playlist.trackCount} новинок · окно ${Playlist.newTrackDays} дней'
-                  : isIncomplete
-                      ? '${playlist.trackCount} без полей'
-                      : isNoProducer
-                          ? '${playlist.trackCount} без Prod.'
-                          : isMissingGenre
-                              ? '${playlist.trackCount} без жанра'
-                              : isMissingLyrics
-                                  ? '${playlist.trackCount} без текста'
-                                  : isMetadataReady
-                                      ? '${playlist.trackCount} готовы'
-                                      : 'Обновлён $dateLabel · ${playlist.trackCount} треков',
+              ? '${playlist.trackCount} новинок · окно ${Playlist.newTrackDays} дней'
+              : isIncomplete
+              ? '${playlist.trackCount} без полей'
+              : isNoProducer
+              ? '${playlist.trackCount} без Prod.'
+              : isMissingGenre
+              ? '${playlist.trackCount} без жанра'
+              : isMissingLyrics
+              ? '${playlist.trackCount} без текста'
+              : isMetadataReady
+              ? '${playlist.trackCount} готовы'
+              : 'Обновлён $dateLabel · ${playlist.trackCount} треков',
           textAlign: wide ? TextAlign.left : TextAlign.center,
           style: GoogleFonts.figtree(
             color: AppTheme.paperMuted.withValues(alpha: 0.8),
@@ -1445,8 +1426,8 @@ class _PlaylistHeader extends StatelessWidget {
         children: [
           const Positioned.fill(
             child: AmbientBackdrop(
-              accent: Color(0xFF5A3A6E),
-              secondary: Color(0xFF3D2A5C),
+              accent: Color(0xFF3A3A3A),
+              secondary: Color(0xFF2A2A2A),
             ),
           ),
           Padding(
@@ -1460,13 +1441,7 @@ class _PlaylistHeader extends StatelessWidget {
                       Expanded(child: info),
                     ],
                   )
-                : Column(
-                    children: [
-                      cover,
-                      const SizedBox(height: 20),
-                      info,
-                    ],
-                  ),
+                : Column(children: [cover, const SizedBox(height: 20), info]),
           ),
         ],
       ),
@@ -1501,11 +1476,7 @@ class _EditableCoverState extends State<_EditableCover> {
     final kind = widget.systemKind;
     Widget image;
     if (widget.path != null && File(widget.path!).existsSync()) {
-      image = fileCover(
-        context,
-        widget.path!,
-        logicalSize: widget.size,
-      );
+      image = fileCover(context, widget.path!, logicalSize: widget.size);
     } else if (kind != null) {
       image = _SystemCover(kind: kind);
     } else if (widget.mosaic.isNotEmpty) {
@@ -1569,42 +1540,21 @@ class _SystemCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (Color background, Color foreground) = switch (kind) {
-      Playlist.kindNew => (
-          const Color(0xFFFFDB4D),
-          const Color(0xFF141414),
-        ),
-      Playlist.kindVerified => (
-          AppTheme.lime,
-          const Color(0xFF141414),
-        ),
-      Playlist.kindUnverified => (
-          const Color(0xFF2A3530),
-          AppTheme.paperMuted,
-        ),
-      Playlist.kindIncomplete => (
-          AppTheme.lime,
-          const Color(0xFF141414),
-        ),
-      Playlist.kindNoProducer => (
-          AppTheme.mossBright,
-          const Color(0xFF141414),
-        ),
+      Playlist.kindNew => (AppTheme.lime, AppTheme.ink),
+      Playlist.kindVerified => (AppTheme.lime, const Color(0xFF141414)),
+      Playlist.kindUnverified => (const Color(0xFF2A2A2A), AppTheme.paperMuted),
+      Playlist.kindIncomplete => (AppTheme.lime, const Color(0xFF141414)),
+      Playlist.kindNoProducer => (AppTheme.mossBright, const Color(0xFF141414)),
       Playlist.kindMissingGenre => (
-          const Color(0xFFFFDB4D),
-          const Color(0xFF141414),
-        ),
+        AppTheme.lime,
+        const Color(0xFF141414),
+      ),
       Playlist.kindMissingLyrics => (
-          AppTheme.mossBright,
-          const Color(0xFF141414),
-        ),
-      Playlist.kindMetadataReady => (
-          AppTheme.lime,
-          const Color(0xFF141414),
-        ),
-      Playlist.kindTrash => (
-          const Color(0xFF3A3330),
-          AppTheme.paper,
-        ),
+        AppTheme.mossBright,
+        const Color(0xFF141414),
+      ),
+      Playlist.kindMetadataReady => (AppTheme.lime, const Color(0xFF141414)),
+      Playlist.kindTrash => (const Color(0xFF3A3A3A), AppTheme.ember),
       _ => (AppTheme.inkLift, AppTheme.mossBright),
     };
 
@@ -1696,106 +1646,103 @@ class _PlaylistTrackRowState extends State<_PlaylistTrackRow> {
     return TrackContextMenu(
       actions: actions,
       child: MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: Material(
-        color: playing
-            ? PlayingTrack.surface(true)
-            : (_hover
-                ? Colors.white.withValues(alpha: 0.04)
-                : Colors.transparent),
-        child: InkWell(
-          mouseCursor: SystemMouseCursors.click,
-          onTap: widget.onPlay,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-            child: Row(
-              children: [
-                TrackCoverPlay(
-                  path: track.coverPath,
-                  onPlay: widget.onPlay,
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      TrackMetaLinks(
-                        track: track,
-                        titleStyle: GoogleFonts.figtree(
-                          color: PlayingTrack.titleColor(playing),
-                          fontWeight: PlayingTrack.titleWeight(playing),
-                          fontSize: 15,
-                        ),
-                        artistStyle: GoogleFonts.figtree(
-                          color: AppTheme.paperMuted,
-                          fontSize: 13,
-                        ),
-                      ),
-                      if (widget.isNew && age != null) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          'Добавлен $age',
-                          style: GoogleFonts.figtree(
-                            color: const Color(0xFFFFDB4D).withValues(alpha: 0.85),
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: Material(
+          color: playing
+              ? PlayingTrack.surface(true)
+              : (_hover
+                    ? Colors.white.withValues(alpha: 0.04)
+                    : Colors.transparent),
+          child: InkWell(
+            mouseCursor: SystemMouseCursors.click,
+            onTap: widget.onPlay,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Row(
+                children: [
+                  TrackCoverPlay(path: track.coverPath, onPlay: widget.onPlay),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TrackMetaLinks(
+                          track: track,
+                          titleStyle: GoogleFonts.figtree(
+                            color: PlayingTrack.titleColor(playing),
+                            fontWeight: PlayingTrack.titleWeight(playing),
+                            fontSize: 15,
+                          ),
+                          artistStyle: GoogleFonts.figtree(
+                            color: AppTheme.paperMuted,
+                            fontSize: 13,
                           ),
                         ),
+                        if (widget.isNew && age != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            'Добавлен $age',
+                            style: GoogleFonts.figtree(
+                              color: AppTheme.lime.withValues(alpha: 0.85),
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                ),
-                if (widget.isTrash) ...[
-                  IconButton(
-                    tooltip: 'Восстановить',
-                    onPressed: widget.onRestore,
-                    icon: const Icon(Icons.restore_rounded, size: 20),
-                  ),
-                  IconButton(
-                    tooltip: 'Удалить',
-                    onPressed: widget.onDeleteForever,
-                    icon: Icon(
-                      Icons.delete_forever_rounded,
-                      size: 20,
-                      color: Colors.redAccent.shade100,
                     ),
                   ),
-                ] else if (widget.onDeleteForever != null)
-                  IconButton(
-                    tooltip: 'Удалить',
-                    onPressed: widget.onDeleteForever,
-                    icon: Icon(
-                      Icons.delete_forever_rounded,
-                      size: 20,
-                      color: Colors.redAccent.shade100,
+                  if (widget.isTrash) ...[
+                    IconButton(
+                      tooltip: 'Восстановить',
+                      onPressed: widget.onRestore,
+                      icon: const Icon(Icons.restore_rounded, size: 20),
                     ),
-                  )
-                else if (widget.onRemove != null)
-                  IconButton(
-                    tooltip: 'Убрать',
-                    onPressed: widget.onRemove,
-                    icon: const Icon(Icons.remove_circle_outline, size: 20),
-                  ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 44,
-                  child: Text(
-                    formatTrackDuration(track.durationMs),
-                    textAlign: TextAlign.right,
-                    style: GoogleFonts.figtree(
-                      color: AppTheme.paperMuted,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
+                    IconButton(
+                      tooltip: 'Удалить',
+                      onPressed: widget.onDeleteForever,
+                      icon: Icon(
+                        Icons.delete_forever_rounded,
+                        size: 20,
+                        color: AppTheme.ember,
+                      ),
+                    ),
+                  ] else if (widget.onDeleteForever != null)
+                    IconButton(
+                      tooltip: 'Удалить',
+                      onPressed: widget.onDeleteForever,
+                      icon: Icon(
+                        Icons.delete_forever_rounded,
+                        size: 20,
+                        color: AppTheme.ember,
+                      ),
+                    )
+                  else if (widget.onRemove != null)
+                    IconButton(
+                      tooltip: 'Убрать',
+                      onPressed: widget.onRemove,
+                      icon: const Icon(Icons.remove_circle_outline, size: 20),
+                    ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    width: 44,
+                    child: Text(
+                      formatTrackDuration(track.durationMs),
+                      textAlign: TextAlign.right,
+                      style: GoogleFonts.figtree(
+                        color: AppTheme.paperMuted,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
-      ),
       ),
     );
   }

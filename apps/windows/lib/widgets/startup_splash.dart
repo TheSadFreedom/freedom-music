@@ -48,9 +48,7 @@ class _StartupSplashState extends State<StartupSplash>
               child: AnimatedBuilder(
                 animation: _spin,
                 builder: (context, _) {
-                  return CustomPaint(
-                    painter: _MarkPainter(turn: _spin.value),
-                  );
+                  return CustomPaint(painter: _MarkPainter(turn: _spin.value));
                 },
               ),
             ),

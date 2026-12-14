@@ -21,12 +21,10 @@ class BackupResult {
 /// artist and producer merges, chosen release covers, settings.
 class BackupService {
   BackupService({
-    required AppPaths paths,
-    required AppDatabase db,
-    required SettingsService settings,
-  })  : _paths = paths,
-        _db = db,
-        _settings = settings;
+    required this._paths,
+    required this._db,
+    required this._settings,
+  });
 
   static const formatVersion = 1;
   static const manifestName = 'manifest.json';
@@ -47,8 +45,9 @@ class BackupService {
     for (final entry in _settings.exportArtistPhotoPaths().entries) {
       final src = File(entry.value);
       if (!await src.exists()) continue;
-      final ext =
-          p.extension(src.path).isEmpty ? '.jpg' : p.extension(src.path);
+      final ext = p.extension(src.path).isEmpty
+          ? '.jpg'
+          : p.extension(src.path);
       var zipName = 'artists/${_safeName(entry.key)}$ext';
       if (artistFiles.containsKey(zipName) &&
           artistFiles[zipName] != src.path) {
@@ -65,8 +64,9 @@ class BackupService {
       if (cover != null && cover.isNotEmpty) {
         final src = File(cover);
         if (await src.exists()) {
-          final ext =
-              p.extension(src.path).isEmpty ? '.jpg' : p.extension(src.path);
+          final ext = p.extension(src.path).isEmpty
+              ? '.jpg'
+              : p.extension(src.path);
           coverZip = 'playlists/pl_${pl.id}$ext';
           playlistCoverFiles[coverZip] = src.path;
         }
@@ -97,12 +97,8 @@ class BackupService {
       'settings': _settings.exportSettingsFlags(),
       'artistPhotos': artistPhotos,
       'chartSnapshots': _settings.exportChartSnapshots(),
-      'artistAliases': [
-        for (final row in artistAliases) _aliasJson(row),
-      ],
-      'producerAliases': [
-        for (final row in producerAliases) _aliasJson(row),
-      ],
+      'artistAliases': [for (final row in artistAliases) _aliasJson(row)],
+      'producerAliases': [for (final row in producerAliases) _aliasJson(row)],
       'releaseCovers': releaseCovers,
       'playlists': playlistPayload,
       'trashedTracks': [
@@ -110,8 +106,7 @@ class BackupService {
           {'trackKey': e.trackKey, 'trashedAt': e.trashedAt},
       ],
       'trackAddedAt': [
-        for (final e in added)
-          {'trackKey': e.trackKey, 'addedAt': e.addedAt},
+        for (final e in added) {'trackKey': e.trackKey, 'addedAt': e.addedAt},
       ],
       'playEvents': [
         for (final e in events)
@@ -119,8 +114,9 @@ class BackupService {
       ],
     };
 
-    final manifestBytes =
-        utf8.encode(const JsonEncoder.withIndent('  ').convert(manifest));
+    final manifestBytes = utf8.encode(
+      const JsonEncoder.withIndent('  ').convert(manifest),
+    );
     archive.addFile(
       ArchiveFile(manifestName, manifestBytes.length, manifestBytes),
     );
@@ -141,7 +137,8 @@ class BackupService {
     final mergeCount = artistAliases.length + producerAliases.length;
     return BackupResult(
       path: destPath,
-      message: 'Экспортировано: $plCount плейлистов, $evCount прослушиваний, '
+      message:
+          'Экспортировано: $plCount плейлистов, $evCount прослушиваний, '
           '$photoCount фото, $mergeCount объединений, '
           '${releaseCovers.length} обложек релизов.',
     );
@@ -194,8 +191,8 @@ class BackupService {
         if (item is! Map) continue;
         final name = (item['name'] ?? '').toString().trim();
         if (name.isEmpty) continue;
-        final createdAt = _asInt(item['createdAt']) ??
-            DateTime.now().millisecondsSinceEpoch;
+        final createdAt =
+            _asInt(item['createdAt']) ?? DateTime.now().millisecondsSinceEpoch;
         final updatedAt = _asInt(item['updatedAt']);
         final description = item['description']?.toString();
         String? coverPath;
@@ -315,9 +312,7 @@ class BackupService {
       for (final e in snapsRaw.entries) {
         final list = e.value;
         if (list is List) {
-          snaps[e.key.toString()] = [
-            for (final line in list) line.toString(),
-          ];
+          snaps[e.key.toString()] = [for (final line in list) line.toString()];
         }
       }
       await _settings.replaceChartSnapshots(snaps);
@@ -329,11 +324,13 @@ class BackupService {
     if (json.containsKey('releaseCovers')) {
       await _settings.replaceReleaseCovers(releaseCovers);
     }
-    final mergeCount = _readAliases(json['artistAliases']).length +
+    final mergeCount =
+        _readAliases(json['artistAliases']).length +
         _readAliases(json['producerAliases']).length;
 
     return BackupResult(
-      message: 'Импортировано: ${playlistRows.length} плейлистов, '
+      message:
+          'Импортировано: ${playlistRows.length} плейлистов, '
           '${playEvents.length} прослушиваний, '
           '${artistMap.length} фото, $mergeCount объединений, '
           '${releaseCovers.length} обложек релизов.',

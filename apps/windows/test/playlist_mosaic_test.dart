@@ -3,10 +3,7 @@ import 'package:freedom_music/models/playlist_mosaic.dart';
 
 void main() {
   test('one image stays a single cover', () {
-    final covers = pickPlaylistMosaic(
-      ['a', 'a', 'a'],
-      seed: 1,
-    );
+    final covers = pickPlaylistMosaic(['a', 'a', 'a'], seed: 1);
     expect(covers, ['a']);
   });
 

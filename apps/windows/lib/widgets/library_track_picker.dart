@@ -91,8 +91,7 @@ Future<Track?> showLibraryTrackPicker(
                               return Material(
                                 color: Colors.transparent,
                                 child: InkWell(
-                                  onTap: () =>
-                                      Navigator.pop(dialogContext, t),
+                                  onTap: () => Navigator.pop(dialogContext, t),
                                   child: Padding(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 8,

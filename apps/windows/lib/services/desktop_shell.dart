@@ -175,8 +175,8 @@ class DesktopShell extends ChangeNotifier with WindowListener {
     if (left < workArea.left) left = workArea.left;
 
     final current = await windowManager.getSize();
-    final growing = size.width > current.width + 0.5 ||
-        size.height > current.height + 0.5;
+    final growing =
+        size.width > current.width + 0.5 || size.height > current.height + 0.5;
     if (growing) {
       await windowManager.setMaximumSize(size);
       await windowManager.setMinimumSize(size);

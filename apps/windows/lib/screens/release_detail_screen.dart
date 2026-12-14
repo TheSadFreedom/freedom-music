@@ -43,8 +43,7 @@ class _ReleaseDetailScreenState extends State<ReleaseDetailScreen> {
 
   ArtistRelease _liveRelease(LibraryService library) {
     final tracks = <Track>[
-      for (final track in widget.release.tracks)
-        library.resolveTrack(track),
+      for (final track in widget.release.tracks) library.resolveTrack(track),
     ].where((track) => !track.isTrashed).toList();
     if (tracks.isEmpty) return widget.release;
     int? year;
@@ -92,8 +91,8 @@ class _ReleaseDetailScreenState extends State<ReleaseDetailScreen> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _listensFuture ??= context.read<LibraryService>().playCountsAllTime().then(
-          (map) => releaseListenCount(widget.release, map),
-        );
+      (map) => releaseListenCount(widget.release, map),
+    );
   }
 
   @override
@@ -110,9 +109,9 @@ class _ReleaseDetailScreenState extends State<ReleaseDetailScreen> {
         final ta = a.trackNumber ?? 9999;
         final tb = b.trackNumber ?? 9999;
         if (ta != tb) return ta.compareTo(tb);
-        return a.displayTitle
-            .toLowerCase()
-            .compareTo(b.displayTitle.toLowerCase());
+        return a.displayTitle.toLowerCase().compareTo(
+          b.displayTitle.toLowerCase(),
+        );
       });
     final lines = _releaseLines(tracks);
     final wide = MediaQuery.sizeOf(context).width >= 720;
@@ -142,31 +141,56 @@ class _ReleaseDetailScreenState extends State<ReleaseDetailScreen> {
                 child: TrackContextMenu(
                   actions: releaseMenuActions(context, release),
                   child: Stack(
-                  children: [
-                    const Positioned.fill(
-                      child: AmbientBackdrop(
-                        accent: Color(0xFF4A3A5C),
-                        secondary: Color(0xFF2A3A4C),
+                    children: [
+                      const Positioned.fill(
+                        child: AmbientBackdrop(
+                          accent: Color(0xFF3A3A3A),
+                          secondary: Color(0xFF2A2A2A),
+                        ),
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-                      child: wide
-                          ? Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                _Cover(
-                                  path: release.coverPath,
-                                  size: coverSize,
-                                ),
-                                const SizedBox(width: 28),
-                                Expanded(
-                                  child: _Meta(
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+                        child: wide
+                            ? Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  _Cover(
+                                    path: release.coverPath,
+                                    size: coverSize,
+                                  ),
+                                  const SizedBox(width: 28),
+                                  Expanded(
+                                    child: _Meta(
+                                      kindLabel: _kindLabel(release),
+                                      title: metaFieldText(release.title),
+                                      artistsLine: artistsLine,
+                                      year: release.year,
+                                      listenCount: listens,
+                                      onArtists: () =>
+                                          openArtists(context, artists),
+                                      onListen: () => player.playTracks(tracks),
+                                      onShuffle: () => player.playTracks(
+                                        tracks,
+                                        shuffle: true,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Column(
+                                children: [
+                                  _Cover(
+                                    path: release.coverPath,
+                                    size: coverSize,
+                                  ),
+                                  const SizedBox(height: 20),
+                                  _Meta(
                                     kindLabel: _kindLabel(release),
                                     title: metaFieldText(release.title),
                                     artistsLine: artistsLine,
                                     year: release.year,
                                     listenCount: listens,
+                                    centered: true,
                                     onArtists: () =>
                                         openArtists(context, artists),
                                     onListen: () => player.playTracks(tracks),
@@ -175,58 +199,28 @@ class _ReleaseDetailScreenState extends State<ReleaseDetailScreen> {
                                       shuffle: true,
                                     ),
                                   ),
-                                ),
-                              ],
-                            )
-                          : Column(
-                              children: [
-                                _Cover(
-                                  path: release.coverPath,
-                                  size: coverSize,
-                                ),
-                                const SizedBox(height: 20),
-                                _Meta(
-                                  kindLabel: _kindLabel(release),
-                                  title: metaFieldText(release.title),
-                                  artistsLine: artistsLine,
-                                  year: release.year,
-                                  listenCount: listens,
-                                  centered: true,
-                                  onArtists: () =>
-                                      openArtists(context, artists),
-                                  onListen: () => player.playTracks(tracks),
-                                  onShuffle: () => player.playTracks(
-                                    tracks,
-                                    shuffle: true,
-                                  ),
-                                ),
-                              ],
-                            ),
-                    ),
-                  ],
+                                ],
+                              ),
+                      ),
+                    ],
                   ),
                 ),
               ),
               SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final line = lines[index];
-                    return switch (line) {
-                      _DiscLine(:final number, :final first) => _DiscHeader(
-                          number: number,
-                          first: first,
-                        ),
-                      _TrackLine(:final track, :final playIndex) => _TrackRow(
-                          track: track,
-                          onTap: () => player.playTracks(
-                            tracks,
-                            startIndex: playIndex,
-                          ),
-                        ),
-                    };
-                  },
-                  childCount: lines.length,
-                ),
+                delegate: SliverChildBuilderDelegate((context, index) {
+                  final line = lines[index];
+                  return switch (line) {
+                    _DiscLine(:final number, :final first) => _DiscHeader(
+                      number: number,
+                      first: first,
+                    ),
+                    _TrackLine(:final track, :final playIndex) => _TrackRow(
+                      track: track,
+                      onTap: () =>
+                          player.playTracks(tracks, startIndex: playIndex),
+                    ),
+                  };
+                }, childCount: lines.length),
               ),
               SliverToBoxAdapter(
                 child: Padding(
@@ -316,8 +310,9 @@ class _Meta extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final align = centered ? TextAlign.center : TextAlign.left;
-    final cross =
-        centered ? CrossAxisAlignment.center : CrossAxisAlignment.start;
+    final cross = centered
+        ? CrossAxisAlignment.center
+        : CrossAxisAlignment.start;
 
     return Column(
       crossAxisAlignment: cross,
@@ -402,9 +397,7 @@ class _TrackLine extends _ReleaseLine {
 }
 
 List<_ReleaseLine> _releaseLines(List<Track> tracks) {
-  final discs = <int>{
-    for (final track in tracks) track.discNumber ?? 1,
-  };
+  final discs = <int>{for (final track in tracks) track.discNumber ?? 1};
   final multiDisc = discs.length > 1;
   final rows = <_ReleaseLine>[];
   var shownDisc = 0;
@@ -448,10 +441,7 @@ String _trackNumberLabel(int? number) {
 }
 
 class _TrackRow extends StatelessWidget {
-  const _TrackRow({
-    required this.track,
-    required this.onTap,
-  });
+  const _TrackRow({required this.track, required this.onTap});
 
   final Track track;
   final VoidCallback onTap;
@@ -482,10 +472,7 @@ class _TrackRow extends StatelessWidget {
                     ),
                   ),
                 ),
-                TrackCoverPlay(
-                  path: track.coverPath,
-                  onPlay: onTap,
-                ),
+                TrackCoverPlay(path: track.coverPath, onPlay: onTap),
                 const SizedBox(width: 14),
                 Expanded(
                   child: TrackMetaLinks(

@@ -116,8 +116,7 @@ class _TitleBadgeNoteRow extends StatelessWidget {
       );
     }
 
-    final trailingWidth =
-        badgeWidth + (hasNote ? _gap + noteWidth : 0.0);
+    final trailingWidth = badgeWidth + (hasNote ? _gap + noteWidth : 0.0);
     final titleMax = maxWidth.isFinite
         ? math.max(0.0, maxWidth - trailingWidth)
         : double.infinity;
@@ -135,10 +134,7 @@ class _TitleBadgeNoteRow extends StatelessWidget {
           const SizedBox(width: _gap),
           const VerifiedBadge(verified: true, size: _badgeSize),
         ],
-        if (hasNote) ...[
-          const SizedBox(width: _gap),
-          noteWidget,
-        ],
+        if (hasNote) ...[const SizedBox(width: _gap), noteWidget],
       ],
     );
   }

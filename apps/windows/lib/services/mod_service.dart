@@ -15,11 +15,7 @@ class ModService extends ChangeNotifier {
     required LibraryService library,
     required PlayerService player,
   }) : discovery = ModDiscovery(paths) {
-    host = ModHostServer(
-      paths: paths,
-      library: library,
-      player: player,
-    );
+    host = ModHostServer(paths: paths, library: library, player: player);
     launcher = ModLauncher(host);
     discovery.addListener(_onDiscovery);
   }

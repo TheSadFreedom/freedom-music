@@ -105,8 +105,10 @@ typedef _CreateHardLinkWDart = int Function(
 bool _createHardLink(String newPath, String existingPath) {
   try {
     final kernel32 = DynamicLibrary.open('kernel32.dll');
-    final create = kernel32.lookupFunction<_CreateHardLinkWNative,
-        _CreateHardLinkWDart>('CreateHardLinkW');
+    final create = kernel32
+        .lookupFunction<_CreateHardLinkWNative, _CreateHardLinkWDart>(
+          'CreateHardLinkW',
+        );
     final neu = newPath.toNativeUtf16();
     final old = existingPath.toNativeUtf16();
     try {

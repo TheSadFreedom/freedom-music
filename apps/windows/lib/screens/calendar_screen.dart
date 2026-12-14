@@ -20,8 +20,8 @@ const _kChipGap = 10.0;
 const _kYearExtent = 52.0;
 const _kCoverSize = 112.0;
 const _kReleaseExtent = 200.0;
-const _kReleasesPerRow = 100;
 const _kListTopPadding = 4.0;
+const _kListPaddingH = 12.0 + 20.0;
 const _kCoverFallback = ColoredBox(
   color: AppTheme.inkLift,
   child: Icon(Icons.album, color: AppTheme.mossBright, size: 40),
@@ -41,6 +41,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
   final _activeYear = ValueNotifier<int>(0);
   final _yearKeys = <GlobalKey>[];
   var _yearOffsets = const <double>[];
+  List<_TimelineRow> _rows = const [];
+  List<ReleaseCalendarSection>? _sectionsRef;
+  var _perRow = 0;
+  double _timelineMinWidth = 0;
 
   @override
   void initState() {
@@ -66,6 +70,25 @@ class _CalendarScreenState extends State<CalendarScreen> {
     if (_yearKeys.length > count) {
       _yearKeys.removeRange(count, _yearKeys.length);
     }
+  }
+
+  void _ensureTimeline(List<ReleaseCalendarSection> sections, int perRow) {
+    if (identical(_sectionsRef, sections) && _perRow == perRow) return;
+    _sectionsRef = sections;
+    _perRow = perRow;
+    _rows = _timelineRows(sections, perRow);
+    _yearOffsets = _offsetsFor(_rows);
+    _timelineMinWidth = _timelineWidth(sections, perRow);
+  }
+
+  /// How many release chips fit in the visible content width.
+  static int _columnsForWidth(double maxWidth) {
+    final available = maxWidth -
+        AppScrollBehavior.gutter -
+        _kListPaddingH -
+        _kSpineWidth;
+    final cell = _kCoverSize + _kChipGap;
+    return math.max(1, (available / cell).floor());
   }
 
   void _syncActiveYear() {
@@ -122,8 +145,9 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final library = context.watch<LibraryService>();
-    final sections = library.releaseCalendar();
+    final sections = context.select<LibraryService, List<ReleaseCalendarSection>>(
+      (library) => library.releaseCalendar(),
+    );
     _syncKeys(sections.length);
     if (sections.isEmpty || _activeYear.value >= sections.length) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -155,14 +179,15 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 )
               : LayoutBuilder(
                   builder: (context, constraints) {
-                    final rows = _timelineRows(sections);
-                    _yearOffsets = _offsetsFor(rows);
+                    final perRow = _columnsForWidth(constraints.maxWidth);
+                    _ensureTimeline(sections, perRow);
+                    final rows = _rows;
                     final width = math.max(
                       math.max(
                         0.0,
                         constraints.maxWidth - AppScrollBehavior.gutter,
                       ),
-                      _timelineWidth(sections),
+                      _timelineMinWidth,
                     );
                     final height = math.max(
                       0.0,
@@ -338,31 +363,34 @@ class _ReleaseLine extends _TimelineRow {
   final List<ArtistRelease> releases;
 }
 
-int _lineCount(int releaseCount) {
-  if (releaseCount <= 0) return 0;
-  return (releaseCount / _kReleasesPerRow).ceil();
+int _lineCount(int releaseCount, int perRow) {
+  if (releaseCount <= 0 || perRow <= 0) return 0;
+  return (releaseCount / perRow).ceil();
 }
 
 /// Longest line after filling top-to-bottom, then the next column.
-int _widestLine(int releaseCount) {
-  final lines = _lineCount(releaseCount);
+int _widestLine(int releaseCount, int perRow) {
+  final lines = _lineCount(releaseCount, perRow);
   if (lines == 0) return 0;
   return (releaseCount / lines).ceil();
 }
 
-double _timelineWidth(List<ReleaseCalendarSection> sections) {
+double _timelineWidth(List<ReleaseCalendarSection> sections, int perRow) {
   var maxCount = 0;
   for (final section in sections) {
-    final count = _widestLine(section.releases.length);
+    final count = _widestLine(section.releases.length, perRow);
     if (count > maxCount) maxCount = count;
   }
   return 12 + _kSpineWidth + maxCount * (_kCoverSize + _kChipGap) + 20;
 }
 
 /// Biggest releases go down the left column, then the next column.
-List<List<ArtistRelease>> _linesByTrackCount(List<ArtistRelease> releases) {
+List<List<ArtistRelease>> _linesByTrackCount(
+  List<ArtistRelease> releases,
+  int perRow,
+) {
   if (releases.isEmpty) return const [];
-  final lineCount = _lineCount(releases.length);
+  final lineCount = _lineCount(releases.length, perRow);
   final lines = List.generate(lineCount, (_) => <ArtistRelease>[]);
   for (var index = 0; index < releases.length; index++) {
     lines[index % lineCount].add(releases[index]);
@@ -370,7 +398,10 @@ List<List<ArtistRelease>> _linesByTrackCount(List<ArtistRelease> releases) {
   return lines;
 }
 
-List<_TimelineRow> _timelineRows(List<ReleaseCalendarSection> sections) {
+List<_TimelineRow> _timelineRows(
+  List<ReleaseCalendarSection> sections,
+  int perRow,
+) {
   final rows = <_TimelineRow>[];
   for (final section in sections) {
     rows.add(
@@ -379,7 +410,7 @@ List<_TimelineRow> _timelineRows(List<ReleaseCalendarSection> sections) {
         section.releases.length,
       ),
     );
-    for (final line in _linesByTrackCount(section.releases)) {
+    for (final line in _linesByTrackCount(section.releases, perRow)) {
       rows.add(_ReleaseLine(line));
     }
   }
@@ -484,7 +515,8 @@ class _ReleaseChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final path = context.read<LibraryService>().releaseCover(release);
+    final path =
+        context.read<LibraryService>().calendarReleaseCover(release);
     final credit = release.credit?.trim() ?? '';
     final artistLine = credit.isEmpty ? '—' : credit;
     final primary = credit;

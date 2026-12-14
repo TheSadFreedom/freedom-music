@@ -57,7 +57,8 @@ class FreedomAudioHandler extends BaseAudioHandler with SeekHandler {
       title: track.displayTitle,
       artist: track.displayArtist,
       album: track.displayAlbum,
-      duration: _player.duration ??
+      duration:
+          _player.duration ??
           (track.durationMs != null
               ? Duration(milliseconds: track.durationMs!)
               : null),

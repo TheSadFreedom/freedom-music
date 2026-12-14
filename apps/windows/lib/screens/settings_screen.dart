@@ -14,17 +14,11 @@ import '../widgets/ambient_backdrop.dart';
 import '../widgets/kept_icons.dart';
 import '../widgets/screen_title.dart';
 
-const _kYellow = Color(0xFFFFDB4D);
+const _kYellow = AppTheme.lime;
 const _kContentMax = 1040.0;
 const _kNavBreakpoint = 880.0;
 
-enum _SettingsCategory {
-  playback,
-  library,
-  cloud,
-  data,
-  activity,
-}
+enum _SettingsCategory { playback, library, cloud, data, activity }
 
 extension on _SettingsCategory {
   String get label => switch (this) {
@@ -41,8 +35,7 @@ extension on _SettingsCategory {
     _SettingsCategory.library => 'Локальные пути и обновление каталога.',
     _SettingsCategory.cloud =>
       'Что уходит на Яндекс.Диск. Тумблеры только на этом устройстве.',
-    _SettingsCategory.data =>
-      'Счётчики прослушиваний и пакет фото артистов.',
+    _SettingsCategory.data => 'Счётчики прослушиваний и пакет фото артистов.',
     _SettingsCategory.activity => 'Прогресс скана и журнал заполнения.',
   };
 
@@ -57,8 +50,8 @@ extension on _SettingsCategory {
   Color get accent => switch (this) {
     _SettingsCategory.playback => _kYellow,
     _SettingsCategory.library => AppTheme.mossBright,
-    _SettingsCategory.cloud => const Color(0xFFFFC46B),
-    _SettingsCategory.data => const Color(0xFFB8A4FF),
+    _SettingsCategory.cloud => AppTheme.paper,
+    _SettingsCategory.data => AppTheme.moss,
     _SettingsCategory.activity => AppTheme.mossBright,
   };
 }
@@ -284,7 +277,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Text(
               'Обнулить',
               style: GoogleFonts.figtree(
-                color: Colors.redAccent.shade100,
+                color: AppTheme.ember,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -335,7 +328,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final progress = library.scanProgress;
         final scanning = library.scanning;
         final busy = scanning || _busyBackup || sync.busy;
-        final showActivity = scanning ||
+        final showActivity =
+            scanning ||
             progress != null ||
             library.jobLog.isNotEmpty ||
             library.lastScanMessage != null;
@@ -404,8 +398,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   children: [
                     _SettingSwitch(
                       title: 'Галочки Verified',
-                      subtitle:
-                          'У проверенных треков и у артистов, где все треки проверены.',
+                      subtitle: 'У проверенных треков и у артистов, где все треки проверены.',
                       value: showVerifiedBadges,
                       onChanged: settings.setShowVerifiedBadges,
                     ),
@@ -427,8 +420,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _SettingAction(
                       icon: const FiberNewGlyph(),
                       title: 'Поиск новых',
-                      description:
-                          'Сканирует только новые файлы и не трогает то, что уже было добавлено.',
+                      description: 'Сканирует только новые файлы и не трогает то, что уже было добавлено.',
                       onPressed: busy
                           ? null
                           : () => library.scanLibrary(newOnly: true),
@@ -456,8 +448,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       _SettingAction(
                         icon: const UploadGlyph(),
                         title: 'Войти через Яндекс',
-                        description:
-                            'Откроется браузер — вставьте код подтверждения в приложение.',
+                        description: 'Откроется браузер — вставьте код подтверждения в приложение.',
                         onPressed: busy ? null : () => _signInDrive(sync),
                       )
                     else ...[
@@ -546,18 +537,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _SettingAction(
                       icon: const UploadGlyph(),
                       title: 'Экспорт фото артистов',
-                      description:
-                          'ZIP-пакет портретов для переноса на другое устройство.',
-                      onPressed:
-                          busy ? null : () => _exportArtistPhotos(library),
+                      description: 'ZIP-пакет портретов для переноса на другое устройство.',
+                      onPressed: busy
+                          ? null
+                          : () => _exportArtistPhotos(library),
                     ),
                     _SettingAction(
                       icon: const DownloadGlyph(),
                       title: 'Импорт фото артистов',
                       description:
                           'Слить пакет с локальными (новые и более свежие).',
-                      onPressed:
-                          busy ? null : () => _importArtistPhotos(library),
+                      onPressed: busy
+                          ? null
+                          : () => _importArtistPhotos(library),
                     ),
                     _SettingAction(
                       icon: const RestartGlyph(),
@@ -612,7 +604,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const Positioned.fill(
               child: AmbientBackdrop(
                 accent: AppTheme.moss,
-                secondary: Color(0xFF24382F),
+                secondary: Color(0xFF2A2A2A),
               ),
             ),
             LayoutBuilder(
@@ -624,12 +616,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: ScreenTitle(title: 'Настройки'),
                     ),
                     SliverPadding(
-                      padding: EdgeInsets.fromLTRB(
-                        sideNav ? 8 : 20,
-                        0,
-                        20,
-                        40,
-                      ),
+                      padding: EdgeInsets.fromLTRB(sideNav ? 8 : 20, 0, 20, 40),
                       sliver: SliverToBoxAdapter(
                         child: Center(
                           child: ConstrainedBox(
@@ -667,21 +654,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                                   Curves.easeInCubic,
                                               transitionBuilder:
                                                   (child, animation) {
-                                                final slide = Tween<Offset>(
-                                                  begin: const Offset(
-                                                    0.02,
-                                                    0.01,
-                                                  ),
-                                                  end: Offset.zero,
-                                                ).animate(animation);
-                                                return FadeTransition(
-                                                  opacity: animation,
-                                                  child: SlideTransition(
-                                                    position: slide,
-                                                    child: child,
-                                                  ),
-                                                );
-                                              },
+                                                    final slide = Tween<Offset>(
+                                                      begin: const Offset(
+                                                        0.02,
+                                                        0.01,
+                                                      ),
+                                                      end: Offset.zero,
+                                                    ).animate(animation);
+                                                    return FadeTransition(
+                                                      opacity: animation,
+                                                      child: SlideTransition(
+                                                        position: slide,
+                                                        child: child,
+                                                      ),
+                                                    );
+                                                  },
                                               child: KeyedSubtree(
                                                 key: ValueKey(active),
                                                 child: panel,
@@ -759,8 +746,7 @@ class _PanelShell extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            Color.lerp(AppTheme.inkLift, accent, 0.12)!
-                .withValues(alpha: 0.72),
+            Color.lerp(AppTheme.inkLift, accent, 0.12)!.withValues(alpha: 0.72),
             AppTheme.inkLift.withValues(alpha: 0.48),
           ],
         ),
@@ -818,10 +804,7 @@ class _PanelShell extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (trailing != null) ...[
-                  const SizedBox(width: 12),
-                  trailing!,
-                ],
+                if (trailing != null) ...[const SizedBox(width: 12), trailing!],
               ],
             ),
             const SizedBox(height: 18),
@@ -855,10 +838,7 @@ class _CloudBadge extends StatelessWidget {
             Container(
               width: 7,
               height: 7,
-              decoration: BoxDecoration(
-                color: color,
-                shape: BoxShape.circle,
-              ),
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
             ),
             const SizedBox(width: 7),
             Text(
@@ -923,12 +903,12 @@ class _CategoryRail extends StatelessWidget {
                 badge: category == _SettingsCategory.activity && scanning
                     ? _RailDot(color: _kYellow)
                     : category == _SettingsCategory.cloud
-                        ? _RailDot(
-                            color: cloudSignedIn
-                                ? AppTheme.mossBright
-                                : AppTheme.paperMuted.withValues(alpha: 0.55),
-                          )
-                        : null,
+                    ? _RailDot(
+                        color: cloudSignedIn
+                            ? AppTheme.mossBright
+                            : AppTheme.paperMuted.withValues(alpha: 0.55),
+                      )
+                    : null,
                 onTap: () => onSelect(category),
               ),
               if (category != categories.last) const SizedBox(height: 4),
@@ -993,8 +973,8 @@ class _RailItemState extends State<_RailItem> {
             color: selected
                 ? accent.withValues(alpha: 0.14)
                 : _hovered
-                    ? AppTheme.paper.withValues(alpha: 0.04)
-                    : Colors.transparent,
+                ? AppTheme.paper.withValues(alpha: 0.04)
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(14),
           ),
           child: Row(
@@ -1196,18 +1176,12 @@ class _InlineBusy extends StatelessWidget {
         const SizedBox(
           width: 14,
           height: 14,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            color: _kYellow,
-          ),
+          child: CircularProgressIndicator(strokeWidth: 2, color: _kYellow),
         ),
         const SizedBox(width: 8),
         Text(
           label,
-          style: GoogleFonts.figtree(
-            color: AppTheme.paperMuted,
-            fontSize: 12,
-          ),
+          style: GoogleFonts.figtree(color: AppTheme.paperMuted, fontSize: 12),
         ),
       ],
     );
@@ -1473,7 +1447,7 @@ class _SettingActionState extends State<_SettingAction> {
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onPressed != null;
-    final accent = widget.danger ? const Color(0xFFFF8D7A) : AppTheme.lime;
+    final accent = widget.danger ? AppTheme.ember : AppTheme.lime;
     final titleColor = enabled
         ? AppTheme.paper
         : AppTheme.paper.withValues(alpha: 0.4);
@@ -1573,7 +1547,8 @@ class _JobLogState extends State<_JobLog> {
   void didUpdateWidget(covariant _JobLog oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.lines.length == oldWidget.lines.length) return;
-    final stick = !_scroll.hasClients ||
+    final stick =
+        !_scroll.hasClients ||
         _scroll.position.maxScrollExtent - _scroll.offset < 64;
     if (!stick) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1667,7 +1642,7 @@ class _JobLogRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = entry.ok ? AppTheme.lime : const Color(0xFFFF8A80);
+    final accent = entry.ok ? AppTheme.lime : AppTheme.ember;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: AppTheme.inkLift.withValues(alpha: 0.72),
@@ -1733,7 +1708,7 @@ class _JobLogRow extends StatelessWidget {
                       Text(
                         entry.error!,
                         style: GoogleFonts.figtree(
-                          color: const Color(0xFFFF8A80),
+                          color: AppTheme.paperMuted,
                           fontSize: 12,
                           height: 1.3,
                         ),

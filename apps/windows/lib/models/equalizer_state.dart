@@ -41,11 +41,11 @@ class EqualizerState {
   final String presetId;
 
   static EqualizerState flat({bool enabled = false}) => EqualizerState(
-        enabled: enabled,
-        level: 0,
-        bands: List<double>.filled(bandCount, 0),
-        presetId: EqualizerPresets.normal.id,
-      );
+    enabled: enabled,
+    level: 0,
+    bands: List<double>.filled(bandCount, 0),
+    presetId: EqualizerPresets.normal.id,
+  );
 
   EqualizerState copyWith({
     bool? enabled,
@@ -78,14 +78,15 @@ class EqualizerState {
   }
 
   @override
-  int get hashCode => Object.hash(enabled, level, presetId, Object.hashAll(bands));
+  int get hashCode =>
+      Object.hash(enabled, level, presetId, Object.hashAll(bands));
 
   Map<String, Object?> toJson() => {
-        'enabled': enabled,
-        'level': level,
-        'bands': bands,
-        'presetId': presetId,
-      };
+    'enabled': enabled,
+    'level': level,
+    'bands': bands,
+    'presetId': presetId,
+  };
 
   factory EqualizerState.fromJson(Map<String, Object?> json) {
     final rawBands = json['bands'];
@@ -118,16 +119,18 @@ class EqualizerState {
     for (var i = 0; i < bandCount; i++) {
       final g = bands[i];
       if (g.abs() < 0.05) continue;
-      parts.add(
-        'equalizer=f=${frequencies[i]}:g=${g.toStringAsFixed(2)}',
-      );
+      parts.add('equalizer=f=${frequencies[i]}:g=${g.toStringAsFixed(2)}');
     }
     return parts.join(',');
   }
 }
 
 class EqualizerPreset {
-  const EqualizerPreset({required this.id, required this.name, required this.bands});
+  const EqualizerPreset({
+    required this.id,
+    required this.name,
+    required this.bands,
+  });
 
   final String id;
   final String name;

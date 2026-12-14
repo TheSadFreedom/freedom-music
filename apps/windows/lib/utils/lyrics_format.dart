@@ -47,7 +47,8 @@ Duration? _stampDuration(RegExpMatch match) {
 /// highlight can return to a repeated chorus.
 List<LyricLine> parseLyricLines(String? raw) {
   if (raw == null || raw.trim().isEmpty) return const [];
-  final offsetMs = int.tryParse(_offsetTag.firstMatch(raw)?.group(1) ?? '') ?? 0;
+  final offsetMs =
+      int.tryParse(_offsetTag.firstMatch(raw)?.group(1) ?? '') ?? 0;
   final offset = Duration(milliseconds: offsetMs);
   final rows = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
   final lines = <LyricLine>[];

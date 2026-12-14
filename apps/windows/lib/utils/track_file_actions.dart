@@ -29,7 +29,6 @@ Future<void> replaceTrackAudio(BuildContext context, Track track) async {
 
   final library = context.read<LibraryService>();
   final player = context.read<PlayerService>();
-  final messenger = ScaffoldMessenger.of(context);
 
   try {
     final oldKey = track.trackKey;
@@ -41,7 +40,7 @@ Future<void> replaceTrackAudio(BuildContext context, Track track) async {
       keepPaths: updated.filePaths,
     );
     if (!context.mounted) return;
-    messenger.showSnackBar(
+    ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
           'Файл заменён',
@@ -54,16 +53,59 @@ Future<void> replaceTrackAudio(BuildContext context, Track track) async {
     );
   } catch (e) {
     if (!context.mounted) return;
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          'Не удалось заменить файл: $e',
-          style: GoogleFonts.figtree(fontWeight: FontWeight.w600),
-        ),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: const Color(0xFF3A1A1C),
-        duration: const Duration(seconds: 4),
-      ),
-    );
+    await showReplaceAudioErrorDialog(context, e);
   }
+}
+
+/// Всплывающее окно с шагом, на котором сорвалась замена файла.
+Future<void> showReplaceAudioErrorDialog(BuildContext context, Object error) {
+  final title = error is ReplaceAudioException
+      ? 'Ошибка: ${error.step}'
+      : 'Ошибка замены файла';
+  final body = error is ReplaceAudioException
+      ? error.toString()
+      : 'Не удалось заменить файл.\n\n$error';
+
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) {
+      return AlertDialog(
+        backgroundColor: AppTheme.inkLift,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          title,
+          style: GoogleFonts.syne(
+            color: AppTheme.paper,
+            fontWeight: FontWeight.w800,
+            fontSize: 18,
+          ),
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440, maxHeight: 320),
+          child: SingleChildScrollView(
+            child: SelectableText(
+              body,
+              style: GoogleFonts.figtree(
+                color: AppTheme.paperMuted,
+                fontSize: 14,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(
+              'OK',
+              style: GoogleFonts.figtree(
+                color: AppTheme.lime,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
 }

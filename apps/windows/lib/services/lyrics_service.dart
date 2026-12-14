@@ -42,8 +42,7 @@ class LyricsService {
     }
 
     final album = track.displayAlbum;
-    final albumName =
-        album.toLowerCase() == 'unknown' ? null : album.trim();
+    final albumName = album.toLowerCase() == 'unknown' ? null : album.trim();
     final durationSec = track.durationMs == null
         ? null
         : (track.durationMs! / 1000).round().clamp(1, 3600);

@@ -28,15 +28,11 @@ class ModLauncher {
       throw StateError('Mod exe missing: ${mod.exePath}');
     }
 
-    final process = await Process.start(
-      exe.path,
-      [
-        '--host=${InternetAddress.loopbackIPv4.address}',
-        '--port=${host.port}',
-        '--token=${host.token}',
-      ],
-      workingDirectory: mod.directory,
-    );
+    final process = await Process.start(exe.path, [
+      '--host=${InternetAddress.loopbackIPv4.address}',
+      '--port=${host.port}',
+      '--token=${host.token}',
+    ], workingDirectory: mod.directory);
     _processes[mod.id] = process;
     unawaited(process.stdout.drain<void>());
     unawaited(process.stderr.drain<void>());

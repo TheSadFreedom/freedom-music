@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/equalizer_state.dart';
+import 'action_log.dart';
 
 class SettingsService extends ChangeNotifier {
   SettingsService(this._prefs);
@@ -58,6 +59,7 @@ class SettingsService extends ChangeNotifier {
   Future<void> setScanOnStartup(bool value) async {
     await _prefs.setBool(_scanOnStartupKey, value);
     notifyListeners();
+    ActionLog.record('settings.scan_on_startup', detail: 'value=$value');
   }
 
   /// Resume the last track on launch, or start a random stream when there
@@ -70,8 +72,7 @@ class SettingsService extends ChangeNotifier {
   }
 
   /// Fill empty album/genre/year from the internet when new tracks are scanned.
-  bool get autoFillEmptyMetadata =>
-      _prefs.getBool(_autoFillMetaKey) ?? true;
+  bool get autoFillEmptyMetadata => _prefs.getBool(_autoFillMetaKey) ?? true;
 
   Future<void> setAutoFillEmptyMetadata(bool value) async {
     await _prefs.setBool(_autoFillMetaKey, value);
@@ -84,6 +85,7 @@ class SettingsService extends ChangeNotifier {
   Future<void> setSyncPlays(bool value) async {
     await _prefs.setBool(_syncPlaysKey, value);
     notifyListeners();
+    ActionLog.record('settings.sync_plays', detail: 'value=$value');
   }
 
   /// Yandex sync: artist/producer card merges.
@@ -92,6 +94,7 @@ class SettingsService extends ChangeNotifier {
   Future<void> setSyncAliases(bool value) async {
     await _prefs.setBool(_syncAliasesKey, value);
     notifyListeners();
+    ActionLog.record('settings.sync_aliases', detail: 'value=$value');
   }
 
   /// Yandex sync: user playlists.
@@ -100,6 +103,7 @@ class SettingsService extends ChangeNotifier {
   Future<void> setSyncPlaylists(bool value) async {
     await _prefs.setBool(_syncPlaylistsKey, value);
     notifyListeners();
+    ActionLog.record('settings.sync_playlists', detail: 'value=$value');
   }
 
   /// Yandex sync + UI for system «Облако» playlist.
@@ -108,15 +112,16 @@ class SettingsService extends ChangeNotifier {
   Future<void> setSyncCloudPlaylist(bool value) async {
     await _prefs.setBool(_syncCloudPlaylistKey, value);
     notifyListeners();
+    ActionLog.record('settings.sync_cloud_playlist', detail: 'value=$value');
   }
 
   /// Yellow checkmarks on verified tracks / fully-verified artists.
-  bool get showVerifiedBadges =>
-      _prefs.getBool(_showVerifiedBadgesKey) ?? true;
+  bool get showVerifiedBadges => _prefs.getBool(_showVerifiedBadgesKey) ?? true;
 
   Future<void> setShowVerifiedBadges(bool value) async {
     await _prefs.setBool(_showVerifiedBadgesKey, value);
     notifyListeners();
+    ActionLog.record('settings.verified_badges', detail: 'value=$value');
   }
 
   /// Last playback volume (0..1), restored on launch.
@@ -124,8 +129,10 @@ class SettingsService extends ChangeNotifier {
       (_prefs.getDouble(_playerVolumeKey) ?? 1.0).clamp(0.0, 1.0);
 
   double get playerVolumeBeforeMute =>
-      (_prefs.getDouble(_playerVolumeBeforeMuteKey) ?? playerVolume)
-          .clamp(0.0, 1.0);
+      (_prefs.getDouble(_playerVolumeBeforeMuteKey) ?? playerVolume).clamp(
+        0.0,
+        1.0,
+      );
 
   Future<void> setPlayerVolume(double volume, {double? beforeMute}) async {
     await _prefs.setDouble(_playerVolumeKey, volume.clamp(0.0, 1.0));
@@ -142,8 +149,10 @@ class SettingsService extends ChangeNotifier {
       (_prefs.getInt(_crossfadeSecondsKey) ?? 3).clamp(0, 12);
 
   Future<void> setCrossfadeSeconds(int seconds) async {
-    await _prefs.setInt(_crossfadeSecondsKey, seconds.clamp(0, 12));
+    final v = seconds.clamp(0, 12);
+    await _prefs.setInt(_crossfadeSecondsKey, v);
     notifyListeners();
+    ActionLog.record('settings.crossfade', detail: 'value=$v');
   }
 
   EqualizerState get equalizer {
@@ -266,7 +275,10 @@ class SettingsService extends ChangeNotifier {
     return key;
   }
 
-  Future<void> setReleaseCoverTrackKey(String releaseKey, String trackKey) async {
+  Future<void> setReleaseCoverTrackKey(
+    String releaseKey,
+    String trackKey,
+  ) async {
     await _prefs.setString('$_releaseCoverPrefix$releaseKey', trackKey);
     notifyListeners();
   }
@@ -314,9 +326,7 @@ class SettingsService extends ChangeNotifier {
     String periodKey,
     Map<String, int> ranks,
   ) async {
-    final lines = [
-      for (final e in ranks.entries) '${e.key}|${e.value}',
-    ];
+    final lines = [for (final e in ranks.entries) '${e.key}|${e.value}'];
     await _prefs.setStringList('chart_snap_$periodKey', lines);
   }
 
@@ -378,10 +388,10 @@ class SettingsService extends ChangeNotifier {
   }
 
   Map<String, bool> exportSettingsFlags() => {
-        'scanOnStartup': scanOnStartup,
-        'playOnStartup': playOnStartup,
-        'autoFillEmptyMetadata': autoFillEmptyMetadata,
-      };
+    'scanOnStartup': scanOnStartup,
+    'playOnStartup': playOnStartup,
+    'autoFillEmptyMetadata': autoFillEmptyMetadata,
+  };
 
   Future<void> importSettingsFlags(Map<String, dynamic> flags) async {
     final scan = flags['scanOnStartup'];

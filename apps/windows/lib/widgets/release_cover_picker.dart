@@ -67,7 +67,7 @@ Future<void> showReleaseCoverPicker(
     builder: (dialogContext) {
       final height = MediaQuery.sizeOf(dialogContext).height * 0.72;
       return Dialog(
-        backgroundColor: const Color(0xFF1A2220),
+        backgroundColor: AppTheme.inkLift,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: 520, maxHeight: height),

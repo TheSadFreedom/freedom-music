@@ -5,7 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../theme/app_theme.dart';
 
-const _kYellow = Color(0xFFFFDB4D);
+const _kYellow = AppTheme.lime;
 
 /// Shared dark bottom sheet chrome: handle, title, padded list.
 Future<T?> showAppBottomSheet<T>({
@@ -26,7 +26,7 @@ Future<T?> showAppBottomSheet<T>({
         child: Padding(
           padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
           child: Material(
-            color: const Color(0xFF1A2220),
+            color: AppTheme.inkLift,
             elevation: 12,
             shadowColor: Colors.black.withValues(alpha: 0.45),
             borderRadius: BorderRadius.circular(20),
@@ -99,8 +99,10 @@ class SheetRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final iconColor = leadingColor ?? (leadingAccent ? _kYellow : AppTheme.paperMuted);
-    final lead = leading ??
+    final iconColor =
+        leadingColor ?? (leadingAccent ? _kYellow : AppTheme.paperMuted);
+    final lead =
+        leading ??
         (leadingIcon == null
             ? null
             : _SheetIconWell(
@@ -119,10 +121,7 @@ class SheetRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             children: [
-              if (lead != null) ...[
-                lead,
-                const SizedBox(width: 14),
-              ],
+              if (lead != null) ...[lead, const SizedBox(width: 14)],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -201,9 +200,7 @@ class SheetArtistAvatar extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.inkLift,
         shape: BoxShape.circle,
-        border: Border.all(
-          color: AppTheme.paper.withValues(alpha: 0.08),
-        ),
+        border: Border.all(color: AppTheme.paper.withValues(alpha: 0.08)),
       ),
       clipBehavior: Clip.antiAlias,
       child: child,

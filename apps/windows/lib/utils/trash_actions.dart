@@ -12,7 +12,7 @@ import '../theme/app_theme.dart';
 import '../widgets/lyrics_view.dart';
 import '../widgets/track_title_line.dart';
 
-const _kYellow = Color(0xFFFFDB4D);
+const _kYellow = AppTheme.lime;
 
 Future<bool> confirmMoveToTrash(BuildContext context, Track track) {
   return _confirmTrack(
@@ -37,8 +37,8 @@ Future<bool> confirmDeleteForever(BuildContext context, Track track) {
     body: 'Файл будет удалён с диска. Восстановить трек уже не получится.',
     confirmLabel: 'Удалить файл',
     icon: Icons.delete_forever_rounded,
-    accent: const Color(0xFFFF8A80),
-    confirmColor: const Color(0xFF2A1214),
+    accent: AppTheme.ember,
+    confirmColor: AppTheme.ink,
   );
 }
 
@@ -51,8 +51,8 @@ Future<bool> confirmEmptyTrash(BuildContext context, {required int count}) {
         'Восстановить их уже не получится.',
     confirmLabel: 'Удалить все',
     icon: Icons.delete_forever_rounded,
-    accent: const Color(0xFFFF8A80),
-    confirmColor: const Color(0xFF2A1214),
+    accent: AppTheme.ember,
+    confirmColor: AppTheme.ink,
   );
 }
 

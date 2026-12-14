@@ -100,7 +100,9 @@ class _TrackContextMenuState extends State<TrackContextMenu> {
         backgroundColor: const WidgetStatePropertyAll(Color(0xFF1E1E1E)),
         surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
         elevation: const WidgetStatePropertyAll(18),
-        shadowColor: WidgetStatePropertyAll(Colors.black.withValues(alpha: 0.55)),
+        shadowColor: WidgetStatePropertyAll(
+          Colors.black.withValues(alpha: 0.55),
+        ),
         padding: const WidgetStatePropertyAll(EdgeInsets.zero),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(
@@ -115,53 +117,53 @@ class _TrackContextMenuState extends State<TrackContextMenu> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
             child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final action in actions)
-                MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: InkWell(
-                    mouseCursor: SystemMouseCursors.click,
-                    borderRadius: BorderRadius.circular(10),
-                    hoverColor: action.destructive
-                        ? const Color(0xFFFF8A80).withValues(alpha: 0.12)
-                        : Colors.white.withValues(alpha: 0.06),
-                    onTap: () {
-                      _menu.close();
-                      action.onSelected();
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            action.icon,
-                            size: 18,
-                            color: action.destructive
-                                ? const Color(0xFFFF8A80)
-                                : AppTheme.paper,
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            action.label,
-                            style: GoogleFonts.figtree(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final action in actions)
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: InkWell(
+                      mouseCursor: SystemMouseCursors.click,
+                      borderRadius: BorderRadius.circular(10),
+                      hoverColor: action.destructive
+                          ? AppTheme.ember.withValues(alpha: 0.12)
+                          : Colors.white.withValues(alpha: 0.06),
+                      onTap: () {
+                        _menu.close();
+                        action.onSelected();
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              action.icon,
+                              size: 18,
                               color: action.destructive
-                                  ? const Color(0xFFFF8A80)
+                                  ? AppTheme.ember
                                   : AppTheme.paper,
-                              fontWeight: FontWeight.w600,
-                              fontSize: 14,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 10),
+                            Text(
+                              action.label,
+                              style: GoogleFonts.figtree(
+                                color: action.destructive
+                                    ? AppTheme.ember
+                                    : AppTheme.paper,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
             ),
           ),
         ),

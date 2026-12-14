@@ -57,7 +57,8 @@ class GeniusService {
     bool phrase = false,
   }) async {
     final label = _noteText(note);
-    final key = '${_norm(artist)}|${_norm(title)}|${_norm(label ?? '')}|$phrase';
+    final key =
+        '${_norm(artist)}|${_norm(title)}|${_norm(label ?? '')}|$phrase';
     if (_cache.containsKey(key)) return _cache[key];
     final hit = await _fetch(artist, title, note: label, phrase: phrase);
     _cache[key] = hit;
@@ -152,8 +153,9 @@ class GeniusService {
           if (result is! Map) continue;
           final foundTitle = '${result['title'] ?? ''}';
           final artistMap = result['primary_artist'];
-          final foundArtist =
-              artistMap is Map ? '${artistMap['name'] ?? ''}' : '';
+          final foundArtist = artistMap is Map
+              ? '${artistMap['name'] ?? ''}'
+              : '';
           if (!_titleClose(title, foundTitle)) continue;
           if (!_artistClose(artist, foundArtist)) continue;
           if (note != null && !_hasNote(foundTitle, note)) continue;
@@ -208,7 +210,8 @@ class GeniusService {
     if (appearances is Map) {
       final appearance = appearances['$songId'];
       if (appearance is Map) {
-        trackNumber = _positive(appearance['discTrackNumber']) ??
+        trackNumber =
+            _positive(appearance['discTrackNumber']) ??
             _positive(appearance['number']);
         discNumber = _positive(appearance['discNumber']);
       }
@@ -337,7 +340,9 @@ class GeniusService {
       }
     }
     if (names.isNotEmpty) return names.join(', ');
-    final fallback = _withoutTranslation('${album['primaryArtistNames'] ?? ''}');
+    final fallback = _withoutTranslation(
+      '${album['primaryArtistNames'] ?? ''}',
+    );
     return fallback.isEmpty ? null : fallback;
   }
 
@@ -423,7 +428,10 @@ class GeniusService {
         lines.first.toLowerCase().startsWith('[текст песни')) {
       lines.removeAt(0);
     }
-    final cleaned = lines.join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+    final cleaned = lines
+        .join('\n')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
     return cleaned.isEmpty ? null : cleaned;
   }
 
@@ -554,7 +562,8 @@ class GeniusService {
     final paren = RegExp(r'\(([^)]+)\)').allMatches(found);
     for (final match in paren) {
       final inner = _norm(match.group(1) ?? '');
-      if (inner.isNotEmpty && (inner == a || inner.contains(a) || a.contains(inner))) {
+      if (inner.isNotEmpty &&
+          (inner == a || inner.contains(a) || a.contains(inner))) {
         return true;
       }
     }

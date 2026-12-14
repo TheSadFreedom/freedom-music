@@ -1,16 +1,13 @@
 import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 
-/// Full-bleed listening-room stage: mesh wash + soft waveform.
+/// Listening stage: ink field, orange halo, soft vinyl rings.
 class HomeStage extends StatefulWidget {
-  const HomeStage({
-    super.key,
-    required this.playing,
-    required this.child,
-  });
+  const HomeStage({super.key, required this.playing, required this.child});
 
   final bool playing;
   final Widget child;
@@ -20,30 +17,24 @@ class HomeStage extends StatefulWidget {
 }
 
 class _HomeStageState extends State<HomeStage> with TickerProviderStateMixin {
-  late final AnimationController _wave;
   late final AnimationController _breathe;
   late final AnimationController _enter;
 
   @override
   void initState() {
     super.initState();
-    _wave = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2400),
-    )..repeat(reverse: true);
     _breathe = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 3200),
+      duration: const Duration(milliseconds: 4200),
     )..repeat(reverse: true);
     _enter = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1100),
+      duration: const Duration(milliseconds: 900),
     )..forward();
   }
 
   @override
   void dispose() {
-    _wave.dispose();
     _breathe.dispose();
     _enter.dispose();
     super.dispose();
@@ -52,49 +43,23 @@ class _HomeStageState extends State<HomeStage> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Listenable.merge([_wave, _breathe, _enter]),
+      animation: Listenable.merge([_breathe, _enter]),
       builder: (context, _) {
         final enter = Curves.easeOutCubic.transform(_enter.value);
         return Stack(
           fit: StackFit.expand,
           children: [
+            const ColoredBox(color: AppTheme.ink),
             CustomPaint(
-              painter: _MeshPainter(
+              painter: _AtmospherePainter(
                 breathe: _breathe.value,
                 playing: widget.playing,
-              ),
-            ),
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: SizedBox(
-                height: 120,
-                width: double.infinity,
-                child: CustomPaint(
-                  painter: _WavePainter(
-                    t: _wave.value,
-                    playing: widget.playing,
-                  ),
-                ),
-              ),
-            ),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: Alignment(0, -0.1),
-                  radius: 1.1,
-                  colors: [
-                    Color(0x00071519),
-                    Color(0x99071519),
-                    Color(0xE6071519),
-                  ],
-                  stops: [0.35, 0.75, 1.0],
-                ),
               ),
             ),
             Opacity(
               opacity: enter,
               child: Transform.translate(
-                offset: Offset(0, (1 - enter) * 28),
+                offset: Offset(0, (1 - enter) * 18),
                 child: widget.child,
               ),
             ),
@@ -105,7 +70,7 @@ class _HomeStageState extends State<HomeStage> with TickerProviderStateMixin {
   }
 }
 
-/// Spinning vinyl with a fixed play button locked to the disc center.
+/// Spinning vinyl with fixed center control.
 class VinylPlayControl extends StatefulWidget {
   const VinylPlayControl({
     super.key,
@@ -132,10 +97,9 @@ class _VinylPlayControlState extends State<VinylPlayControl>
   @override
   void initState() {
     super.initState();
-    // ~33⅓ RPM feel, readable in the UI.
     _spin = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 4800),
+      duration: const Duration(milliseconds: 5200),
     );
     if (widget.playing) _spin.repeat();
   }
@@ -159,8 +123,9 @@ class _VinylPlayControlState extends State<VinylPlayControl>
 
   @override
   Widget build(BuildContext context) {
-    final playSize = widget.size * 0.34;
-    final scale = _hover && widget.enabled ? 1.03 : 1.0;
+    final playSize = widget.size * 0.30;
+    final scale = _hover && widget.enabled ? 1.025 : 1.0;
+    final accent = widget.playing ? AppTheme.lime : AppTheme.paper;
 
     return MouseRegion(
       cursor: widget.enabled
@@ -170,61 +135,101 @@ class _VinylPlayControlState extends State<VinylPlayControl>
       onExit: (_) => setState(() => _hover = false),
       child: AnimatedScale(
         scale: scale,
-        duration: const Duration(milliseconds: 200),
+        duration: const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
         child: SizedBox(
           width: widget.size,
           height: widget.size,
           child: Stack(
             alignment: Alignment.center,
+            clipBehavior: Clip.none,
             children: [
-              // Disc spins; center play control stays fixed.
+              // Soft floor shadow.
+              Positioned(
+                bottom: -widget.size * 0.04,
+                child: IgnorePointer(
+                  child: Container(
+                    width: widget.size * 0.72,
+                    height: widget.size * 0.10,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(999),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          blurRadius: 28,
+                          spreadRadius: 2,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              // Playing halo.
+              IgnorePointer(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 420),
+                  width: widget.size * (widget.playing ? 1.08 : 1.0),
+                  height: widget.size * (widget.playing ? 1.08 : 1.0),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppTheme.lime.withValues(
+                          alpha: widget.playing
+                              ? 0.28
+                              : (_hover ? 0.12 : 0.06),
+                        ),
+                        blurRadius: widget.playing ? 48 : 28,
+                        spreadRadius: widget.playing ? 2 : 0,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
               RotationTransition(
                 turns: _spin,
                 child: CustomPaint(
                   size: Size.square(widget.size),
-                  painter: const _VinylPainter(hole: false),
+                  painter: _VinylPainter(playing: widget.playing),
                 ),
               ),
               GestureDetector(
                 onTap: widget.enabled ? widget.onPressed : null,
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 300),
+                  duration: const Duration(milliseconds: 280),
                   width: playSize,
                   height: playSize,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: !widget.enabled
-                        ? AppTheme.paperMuted.withValues(alpha: 0.35)
-                        : widget.playing
-                            ? AppTheme.lime
-                            : AppTheme.mossBright,
+                        ? AppTheme.paperMuted.withValues(alpha: 0.28)
+                        : accent,
+                    border: Border.all(
+                      color: widget.playing
+                          ? AppTheme.lime.withValues(alpha: 0.0)
+                          : AppTheme.lime.withValues(alpha: 0.55),
+                      width: 1.5,
+                    ),
                     boxShadow: widget.enabled
                         ? [
                             BoxShadow(
-                              color: (widget.playing
-                                      ? AppTheme.lime
-                                      : AppTheme.mossBright)
-                                  .withValues(alpha: 0.4),
-                              blurRadius: widget.playing ? 36 : 22,
-                              spreadRadius: 1,
+                              color: accent.withValues(alpha: 0.35),
+                              blurRadius: widget.playing ? 28 : 16,
                             ),
                           ]
                         : null,
                   ),
-                  // play_arrow is slightly left-heavy in the glyph box;
-                  // nudge a hair right so it looks centered in the circle.
                   child: Center(
                     child: Transform.translate(
                       offset: Offset(
                         widget.playing ? 0 : playSize * 0.02,
-                        widget.playing ? 0 : -playSize * 0.01,
+                        0,
                       ),
                       child: Icon(
                         widget.playing
                             ? Icons.pause_rounded
                             : Icons.play_arrow_rounded,
-                        size: playSize * 0.48,
+                        size: playSize * 0.46,
                         color: AppTheme.ink,
                       ),
                     ),
@@ -240,186 +245,237 @@ class _VinylPlayControlState extends State<VinylPlayControl>
 }
 
 class _VinylPainter extends CustomPainter {
-  const _VinylPainter({this.hole = true});
+  const _VinylPainter({required this.playing});
 
-  final bool hole;
+  final bool playing;
 
   @override
   void paint(Canvas canvas, Size size) {
     final c = Offset(size.width / 2, size.height / 2);
     final r = size.width / 2;
 
+    // Body.
+    canvas.drawCircle(c, r, Paint()..color = const Color(0xFF111111));
+
+    // Outer rim.
     canvas.drawCircle(
       c,
       r,
       Paint()
-        ..color = const Color(0xFF0F242C)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 24),
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..color = const Color(0xFF2C2C2C),
+    );
+    canvas.drawCircle(
+      c,
+      r * 0.985,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = Colors.white.withValues(alpha: 0.08),
     );
 
-    canvas.drawCircle(c, r, Paint()..color = const Color(0xFF0B1C22));
-
+    // Fine grooves.
     final groove = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
-      ..color = const Color(0xFF1F3A42);
-    for (var i = 8; i < 42; i++) {
-      canvas.drawCircle(c, r * (i / 48), groove);
+      ..strokeWidth = 0.8
+      ..color = const Color(0xFF1C1C1C);
+    for (var i = 10; i < 46; i++) {
+      canvas.drawCircle(c, r * (i / 50), groove);
     }
 
-    // Asymmetric bright groove sector — makes rotation obvious.
+    // Stronger ring bands.
+    final band = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4
+      ..color = const Color(0xFF262626);
+    for (final t in [0.42, 0.58, 0.74, 0.88]) {
+      canvas.drawCircle(c, r * t, band);
+    }
+
+    // Specular sector — reads as spin.
     final highlight = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6
-      ..color = Colors.white.withValues(alpha: 0.14);
-    for (var i = 10; i < 40; i += 2) {
+      ..strokeWidth = 1.5
+      ..color = Colors.white.withValues(alpha: playing ? 0.18 : 0.12);
+    for (var i = 12; i < 44; i += 2) {
       canvas.drawArc(
-        Rect.fromCircle(center: c, radius: r * (i / 48)),
-        -0.35,
-        0.55,
+        Rect.fromCircle(center: c, radius: r * (i / 50)),
+        -0.55,
+        0.72,
         false,
         highlight,
       );
     }
 
-    // Label ring — play button sits on top of the center.
-    canvas.drawCircle(
-      c,
-      r * 0.36,
-      Paint()..color = AppTheme.moss.withValues(alpha: 0.55),
-    );
-    canvas.drawCircle(c, r * 0.30, Paint()..color = const Color(0xFF071519));
-
-    // Offset label mark so the disc doesn't look static while spinning.
-    final mark = Offset(c.dx + r * 0.18, c.dy - r * 0.08);
-    canvas.drawCircle(
-      mark,
-      r * 0.035,
-      Paint()..color = AppTheme.lime.withValues(alpha: 0.85),
-    );
-
-    if (hole) {
-      canvas.drawCircle(c, r * 0.05, Paint()..color = AppTheme.lime);
+    // Warm accent arc when playing.
+    if (playing) {
+      canvas.drawArc(
+        Rect.fromCircle(center: c, radius: r * 0.92),
+        -1.1,
+        0.9,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.4
+          ..strokeCap = StrokeCap.round
+          ..color = AppTheme.lime.withValues(alpha: 0.55),
+      );
     }
 
+    // Label plate.
+    canvas.drawCircle(
+      c,
+      r * 0.34,
+      Paint()..color = const Color(0xFF1A1A1A),
+    );
+    canvas.drawCircle(
+      c,
+      r * 0.34,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = AppTheme.lime.withValues(alpha: playing ? 0.45 : 0.22),
+    );
+    canvas.drawCircle(c, r * 0.28, Paint()..color = const Color(0xFF0E0E0E));
+
+    // Offset mark so rotation is obvious.
+    final mark = Offset(c.dx + r * 0.20, c.dy - r * 0.06);
+    canvas.drawCircle(
+      mark,
+      r * 0.028,
+      Paint()..color = AppTheme.lime.withValues(alpha: 0.9),
+    );
+
+    // Sweep sheen.
     final sheen = Paint()
       ..shader = SweepGradient(
+        startAngle: -0.4,
+        endAngle: math.pi * 2 - 0.4,
         colors: [
           Colors.white.withValues(alpha: 0.0),
-          Colors.white.withValues(alpha: 0.16),
+          Colors.white.withValues(alpha: 0.14),
           Colors.white.withValues(alpha: 0.0),
           Colors.white.withValues(alpha: 0.05),
           Colors.white.withValues(alpha: 0.0),
         ],
-        stops: const [0.05, 0.14, 0.28, 0.62, 0.78],
+        stops: const [0.0, 0.08, 0.22, 0.55, 0.72],
       ).createShader(Rect.fromCircle(center: c, radius: r));
     canvas.drawCircle(c, r, sheen);
   }
 
   @override
   bool shouldRepaint(covariant _VinylPainter oldDelegate) =>
-      oldDelegate.hole != hole;
+      oldDelegate.playing != playing;
 }
 
-class _MeshPainter extends CustomPainter {
-  _MeshPainter({required this.breathe, required this.playing});
+class _AtmospherePainter extends CustomPainter {
+  _AtmospherePainter({required this.breathe, required this.playing});
 
   final double breathe;
   final bool playing;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    canvas.drawRect(
-      rect,
+    final cx = size.width * 0.5;
+    final cy = size.height * 0.48;
+    final center = Offset(cx, cy);
+    final short = size.shortestSide;
+    final energy = playing ? 1.0 : 0.72;
+    final pulse = 0.85 + breathe * 0.15;
+
+    // Main orange halo behind vinyl.
+    canvas.drawCircle(
+      center,
+      short * 0.38 * pulse * energy,
       Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.lerp(AppTheme.ink, AppTheme.inkLift, 0.55)!,
-            AppTheme.ink,
-            Color.lerp(AppTheme.ink, AppTheme.moss, 0.12)!,
-          ],
-        ).createShader(rect),
+        ..color = AppTheme.lime.withValues(alpha: playing ? 0.16 : 0.08)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 90),
+    );
+    canvas.drawCircle(
+      center.translate(0, short * 0.02),
+      short * 0.22 * pulse,
+      Paint()
+        ..color = AppTheme.lime.withValues(alpha: playing ? 0.10 : 0.05)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 60),
     );
 
-    final energy = playing ? 1.15 : 1.0;
-    final o1 = Offset(size.width * 0.5, size.height * (0.42 + breathe * 0.02));
-    final o2 = Offset(size.width * 0.72, size.height * 0.28);
-    final o3 = Offset(size.width * 0.32, size.height * 0.74);
-
-    // Coral wash (primary accent).
+    // Quiet cool counter-glow upper left.
     canvas.drawCircle(
-      o1,
-      size.shortestSide * 0.42 * energy,
+      Offset(size.width * 0.18, size.height * 0.18),
+      short * 0.28,
       Paint()
-        ..color = AppTheme.moss.withValues(alpha: 0.22)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 80),
-    );
-    // Warm highlight.
-    canvas.drawCircle(
-      o2,
-      size.shortestSide * 0.28,
-      Paint()
-        ..color = AppTheme.mossBright.withValues(alpha: 0.14)
+        ..color = AppTheme.paper.withValues(alpha: 0.03)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 70),
     );
-    // Mint counterweight.
-    canvas.drawCircle(
-      o3,
-      size.shortestSide * 0.34,
-      Paint()
-        ..color = AppTheme.lime.withValues(alpha: 0.12)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 75),
-    );
-  }
 
-  @override
-  bool shouldRepaint(covariant _MeshPainter oldDelegate) =>
-      oldDelegate.breathe != breathe || oldDelegate.playing != playing;
-}
-
-class _WavePainter extends CustomPainter {
-  _WavePainter({required this.t, required this.playing});
-
-  final double t;
-  final bool playing;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path()..moveTo(0, size.height);
-    final amp = playing ? 28.0 : 10.0;
-    for (double x = 0; x <= size.width; x += 4) {
-      final n = x / size.width;
-      final y = size.height * 0.55 +
-          math.sin((n * 4 + t) * math.pi * 2) * amp +
-          math.sin((n * 9 - t * 1.4) * math.pi * 2) * (amp * 0.35);
-      path.lineTo(x, y);
+    // Concentric atmosphere rings (vinyl motif).
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    for (var i = 1; i <= 5; i++) {
+      final t = i / 5;
+      ring.color = AppTheme.paper.withValues(
+        alpha: (playing ? 0.045 : 0.028) * (1 - t * 0.55),
+      );
+      canvas.drawCircle(
+        center,
+        short * (0.22 + t * 0.34) * (0.96 + breathe * 0.02),
+        ring,
+      );
     }
-    path
-      ..lineTo(size.width, size.height)
-      ..close();
 
-    canvas.drawPath(
-      path,
+    // Edge vignette.
+    canvas.drawRect(
+      Offset.zero & size,
       Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
+        ..shader = RadialGradient(
+          center: Alignment(0, -0.05),
+          radius: 1.15,
           colors: [
-            Color.lerp(
-              AppTheme.lime,
-              AppTheme.mossBright,
-              playing ? 0.35 : 0.2,
-            )!.withValues(alpha: playing ? 0.32 : 0.14),
-            AppTheme.ink.withValues(alpha: 0),
+            const Color(0x000A0A0A),
+            AppTheme.ink.withValues(alpha: 0.35),
+            AppTheme.ink.withValues(alpha: 0.92),
           ],
+          stops: const [0.35, 0.72, 1.0],
         ).createShader(Offset.zero & size),
     );
   }
 
   @override
-  bool shouldRepaint(covariant _WavePainter oldDelegate) =>
-      oldDelegate.t != t || oldDelegate.playing != playing;
+  bool shouldRepaint(covariant _AtmospherePainter oldDelegate) =>
+      oldDelegate.breathe != breathe || oldDelegate.playing != playing;
+}
+
+/// Frosted now-playing strip for the home hero.
+class HomeNowPlayingBar extends StatelessWidget {
+  const HomeNowPlayingBar({
+    super.key,
+    required this.child,
+  });
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.08),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
 }
