@@ -11,6 +11,7 @@ import 'package:provider/provider.dart';
 import '../data/track_key.dart';
 import '../navigation/app_navigator.dart';
 import '../models/track.dart';
+import '../services/action_log.dart';
 import '../services/genius_api_client.dart';
 import '../services/library_service.dart';
 import '../services/metadata_writer.dart';
@@ -18,10 +19,11 @@ import '../services/player_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/breakpoints.dart';
 import '../utils/image_pick.dart';
+import '../utils/track_file_actions.dart';
 import '../widgets/ambient_backdrop.dart';
 import '../widgets/lyrics_view.dart';
 
-const _kYellow = Color(0xFFFFDB4D);
+const _kYellow = AppTheme.lime;
 const _kContentMaxWidth = 820.0;
 
 Future<bool> openMetadataEditor(BuildContext context, Track track) async {
@@ -32,6 +34,7 @@ Future<bool> openMetadataEditor(BuildContext context, Track track) async {
         rootNavigator: true,
       ).push<bool>(
         MaterialPageRoute(
+          settings: const RouteSettings(name: kMetadataEditorRoute),
           fullscreenDialog: true,
           builder: (_) => MetadataEditorScreen(track: track),
         ),
@@ -159,11 +162,7 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
       final note = _note.text.trim().isEmpty
           ? _track.displayNote
           : _note.text.trim();
-      final hit = await client.lookup(
-        artist: artist,
-        title: title,
-        note: note,
-      );
+      final hit = await client.lookup(artist: artist, title: title, note: note);
       if (!mounted) return null;
       if (hit == null) {
         setState(() {
@@ -219,6 +218,11 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
           unawaited(_fillGeniusCover(hit.coverUrl));
       }
     });
+    ActionLog.record(
+      'genius.fill',
+      subject: 'track=${_artist.text} - ${_title.text}',
+      detail: 'field=$field',
+    );
   }
 
   Future<void> _fillGeniusCover(String? url) async {
@@ -235,8 +239,9 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
       }
       setState(() {
         _newCoverBytes = response.bodyBytes;
-        _newCoverMime =
-            url.toLowerCase().contains('.png') ? 'image/png' : 'image/jpeg';
+        _newCoverMime = url.toLowerCase().contains('.png')
+            ? 'image/png'
+            : 'image/jpeg';
         _removeCover = false;
       });
     } catch (e) {
@@ -278,9 +283,9 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
     final picked = await pasteImageFromClipboard();
     if (!mounted) return;
     if (picked == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('В буфере нет изображения')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('В буфере нет изображения')));
       return;
     }
     setState(() {
@@ -346,8 +351,9 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
       if (!mounted) return;
       setState(() {
         _replacing = false;
-        _error = e.toString();
+        _error = null;
       });
+      await showReplaceAudioErrorDialog(context, e);
     }
   }
 
@@ -393,8 +399,7 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
       final updated = await player.whileAudioUnlocked(
         paths,
         () => library.saveTrackMetadata(_track, draft),
-        beforeRelock: (track) =>
-            player.syncTrack(track, oldTrackKey: oldKey),
+        beforeRelock: (track) => player.syncTrack(track, oldTrackKey: oldKey),
       );
       if (!mounted) return;
       _track = updated;
@@ -493,7 +498,7 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
           const Positioned.fill(
             child: AmbientBackdrop(
               accent: AppTheme.moss,
-              secondary: Color(0xFF2A4A3C),
+              secondary: Color(0xFF2A2A2A),
             ),
           ),
           Form(
@@ -695,16 +700,16 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
                               vertical: 12,
                             ),
                             decoration: BoxDecoration(
-                              color: Colors.redAccent.withValues(alpha: 0.12),
+                              color: AppTheme.ember.withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
-                                color: Colors.redAccent.withValues(alpha: 0.35),
+                                color: AppTheme.ember.withValues(alpha: 0.35),
                               ),
                             ),
                             child: Text(
                               _error!,
                               style: GoogleFonts.figtree(
-                                color: Colors.redAccent.shade100,
+                                color: AppTheme.ember,
                                 fontSize: 13,
                               ),
                             ),
@@ -817,11 +822,11 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: radius,
-        borderSide: BorderSide(color: Colors.redAccent.withValues(alpha: 0.7)),
+        borderSide: BorderSide(color: AppTheme.ember.withValues(alpha: 0.7)),
       ),
       focusedErrorBorder: OutlineInputBorder(
         borderRadius: radius,
-        borderSide: const BorderSide(color: Colors.redAccent, width: 1.4),
+        borderSide: const BorderSide(color: AppTheme.ember, width: 1.4),
       ),
       disabledBorder: OutlineInputBorder(
         borderRadius: radius,
@@ -1016,14 +1021,10 @@ class _VerifiedToggle extends StatelessWidget {
               ),
               Checkbox(
                 value: value,
-                onChanged: enabled
-                    ? (v) => onChanged(v ?? false)
-                    : null,
+                onChanged: enabled ? (v) => onChanged(v ?? false) : null,
                 activeColor: _kYellow,
                 checkColor: AppTheme.ink,
-                side: BorderSide(
-                  color: AppTheme.paper.withValues(alpha: 0.35),
-                ),
+                side: BorderSide(color: AppTheme.paper.withValues(alpha: 0.35)),
               ),
             ],
           ),

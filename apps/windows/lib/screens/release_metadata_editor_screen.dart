@@ -8,23 +8,27 @@ import 'package:provider/provider.dart';
 import '../data/track_key.dart';
 import '../models/artist_release.dart';
 import '../models/track.dart';
+import '../navigation/app_navigator.dart';
 import '../services/library_service.dart';
 import '../services/metadata_writer.dart';
 import '../services/player_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/image_pick.dart';
 import '../widgets/ambient_backdrop.dart';
+import '../widgets/lyrics_view.dart';
 import '../widgets/release_cover_picker.dart';
 import '../widgets/track_overflow_menu.dart';
 
-const _kYellow = Color(0xFFFFDB4D);
+const _kYellow = AppTheme.lime;
 
 Future<bool> openReleaseMetadataEditor(
   BuildContext context,
   ArtistRelease release,
 ) async {
+  dismissLyrics(context);
   final result = await Navigator.of(context, rootNavigator: true).push<bool>(
     MaterialPageRoute(
+      settings: const RouteSettings(name: kReleaseMetadataEditorRoute),
       fullscreenDialog: true,
       builder: (_) => ReleaseMetadataEditorScreen(release: release),
     ),
@@ -175,9 +179,9 @@ class _ReleaseMetadataEditorScreenState
     final picked = await pasteImageFromClipboard();
     if (!mounted) return;
     if (picked == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('В буфере нет изображения')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('В буфере нет изображения')));
       return;
     }
     setState(() {
@@ -359,7 +363,7 @@ class _ReleaseMetadataEditorScreenState
           const Positioned.fill(
             child: AmbientBackdrop(
               accent: AppTheme.moss,
-              secondary: Color(0xFF2A4A3C),
+              secondary: Color(0xFF2A2A2A),
             ),
           ),
           Form(
@@ -466,7 +470,7 @@ class _ReleaseMetadataEditorScreenState
                           Text(
                             _error!,
                             style: GoogleFonts.figtree(
-                              color: const Color(0xFFFF8A80),
+                              color: AppTheme.ember,
                               fontSize: 13,
                             ),
                           ),

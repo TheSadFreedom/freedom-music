@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 
 import '../models/equalizer_state.dart';
 import '../models/track.dart';
+import '../navigation/app_navigator.dart';
 import '../navigation/library_navigation.dart';
 import '../services/library_service.dart';
 import '../services/player_service.dart';
@@ -16,13 +17,12 @@ import '../theme/app_theme.dart';
 import '../utils/breakpoints.dart';
 import '../utils/duration_format.dart';
 import '../utils/lyrics_format.dart';
+import '../utils/trash_actions.dart';
 import 'equalizer_panel.dart';
 import 'kept_icons.dart';
 import 'lyrics_view.dart';
 import 'track_overflow_menu.dart';
 import 'track_title_line.dart';
-import '../utils/trash_actions.dart';
-
 
 class MiniPlayer extends StatefulWidget {
   const MiniPlayer({super.key, this.barKey});
@@ -124,7 +124,9 @@ class _MiniPlayerState extends State<MiniPlayer> {
     context.select<PlayerService, EqualizerState>((p) => p.equalizer);
     final player = context.read<PlayerService>();
     final library = context.watch<LibraryService>();
-    final lyricsOpen = context.select<LyricsPresentation, bool>((l) => l.visible);
+    final lyricsOpen = context.select<LyricsPresentation, bool>(
+      (l) => l.visible,
+    );
     if (!lyricsOpen && _showLyrics) {
       _showLyrics = false;
     }
@@ -154,6 +156,10 @@ class _MiniPlayerState extends State<MiniPlayer> {
     void toggleLyrics() {
       _hideVolume();
       final opening = !_showLyrics;
+      if (opening) {
+        // Lyrics paint above routes — close editors so they are not covered.
+        dismissFullscreenEditors();
+      }
       setState(() {
         _showQueue = false;
         _showEqualizer = false;
@@ -258,12 +264,7 @@ class _MiniPlayerState extends State<MiniPlayer> {
         children: [
           progressStrip,
           Padding(
-            padding: EdgeInsets.fromLTRB(
-              14,
-              8,
-              10,
-              _showLyrics ? 8 : 12,
-            ),
+            padding: EdgeInsets.fromLTRB(14, 8, 10, _showLyrics ? 8 : 12),
             child: Row(
               children: [
                 Expanded(
@@ -487,7 +488,9 @@ class _LiveProgressStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final position = context.select<PlayerService, Duration>((p) => p.position);
-    final duration = context.select<PlayerService, Duration?>((p) => p.duration);
+    final duration = context.select<PlayerService, Duration?>(
+      (p) => p.duration,
+    );
     final player = context.read<PlayerService>();
     final total = duration?.inMilliseconds ?? 0;
     final progress = total == 0 ? 0.0 : position.inMilliseconds / total;
@@ -653,11 +656,11 @@ class _ProgressTrackPainter extends CustomPainter {
           Radius.circular(trackHeight / 2),
         ),
         Paint()
-          ..shader = LinearGradient(
-            colors: [AppTheme.mossBright, AppTheme.lime],
-          ).createShader(
-            Rect.fromLTWH(0, 0, size.width * progress, trackHeight),
-          ),
+          ..shader =
+              LinearGradient(colors: [AppTheme.mossBright, AppTheme.lime])
+                  .createShader(
+                    Rect.fromLTWH(0, 0, size.width * progress, trackHeight),
+                  ),
       );
     }
   }
@@ -721,48 +724,48 @@ class _TrackInfo extends StatelessWidget {
           Expanded(
             child: ClipRect(
               child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: TrackTitleLine(
-                        title: track.displayTitle,
-                        note: track.displayNote,
-                        verified: track.verified,
-                        onTap: () => openAlbumForTrack(context, track),
-                        style: GoogleFonts.syne(
-                          color: AppTheme.paper,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 15,
-                          height: 1.1,
-                          letterSpacing: -0.2,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: TrackTitleLine(
+                          title: track.displayTitle,
+                          note: track.displayNote,
+                          verified: track.verified,
+                          onTap: () => openAlbumForTrack(context, track),
+                          style: GoogleFonts.syne(
+                            color: AppTheme.paper,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                            height: 1.1,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => openArtistFromTrack(context, track),
+                      child: Text(
+                        track.displayArtist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.figtree(
+                          color: AppTheme.paperMuted,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          height: 1.15,
                         ),
                       ),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 3),
-                MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => openArtistFromTrack(context, track),
-                    child: Text(
-                      track.displayArtist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.figtree(
-                        color: AppTheme.paperMuted,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        height: 1.15,
-                      ),
-                    ),
                   ),
-                ),
-              ],
+                ],
               ),
             ),
           ),
@@ -783,7 +786,11 @@ class _Cover extends StatelessWidget {
     final hasFile = filePath != null && File(filePath).existsSync();
     Widget child = ColoredBox(
       color: Color.lerp(AppTheme.ink, AppTheme.inkLift, 0.55)!,
-      child: const Icon(Icons.album_rounded, color: AppTheme.paperMuted, size: 22),
+      child: const Icon(
+        Icons.album_rounded,
+        color: AppTheme.paperMuted,
+        size: 22,
+      ),
     );
     if (hasFile) {
       child = Image.file(File(filePath), fit: BoxFit.cover);
@@ -802,10 +809,7 @@ class _Cover extends StatelessWidget {
           ),
         ],
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(11),
-        child: child,
-      ),
+      child: ClipRRect(borderRadius: BorderRadius.circular(11), child: child),
     );
     if (!hasFile) return art;
     return MouseRegion(
@@ -1052,7 +1056,9 @@ class _TrashBtn extends StatelessWidget {
     return _IconBtn(
       icon: Icons.delete_outline_rounded,
       tooltip: '',
-      onPressed: track == null ? null : () => deleteTrackForever(context, track),
+      onPressed: track == null
+          ? null
+          : () => deleteTrackForever(context, track),
       enabled: track != null,
     );
   }
@@ -1288,7 +1294,11 @@ class _VolumeCapsulePainter extends CustomPainter {
     }
 
     final thumbY = fillTop.clamp(trackTop, trackBottom);
-    canvas.drawCircle(Offset(cx, thumbY), thumbR, Paint()..color = AppTheme.lime);
+    canvas.drawCircle(
+      Offset(cx, thumbY),
+      thumbR,
+      Paint()..color = AppTheme.lime,
+    );
     canvas.drawCircle(
       Offset(cx, thumbY),
       thumbR,
@@ -1510,9 +1520,8 @@ class _QueueWindow extends StatelessWidget {
                                           child: Icon(
                                             Icons.drag_handle_rounded,
                                             size: 18,
-                                            color: AppTheme.paperMuted.withValues(
-                                              alpha: 0.7,
-                                            ),
+                                            color: AppTheme.paperMuted
+                                                .withValues(alpha: 0.7),
                                           ),
                                         ),
                                       ],
