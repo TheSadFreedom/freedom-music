@@ -10,11 +10,15 @@ class PillSegmented<T> extends StatelessWidget {
     required this.segments,
     required this.selected,
     required this.onChanged,
+    this.expand = false,
   });
 
   final List<PillSegment<T>> segments;
   final T selected;
   final ValueChanged<T> onChanged;
+
+  /// Stretch to parent width; each segment takes equal space.
+  final bool expand;
 
   /// Matches Listen / chart accent yellow used elsewhere in the app.
   static const accent = Color(0xFFFFDB4D);
@@ -34,18 +38,32 @@ class PillSegmented<T> extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(3),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
+          mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
           children: [
             for (final segment in segments)
-              _PillSegmentButton(
-                label: segment.label,
-                selected: segment.value == selected,
-                onTap: () {
-                  if (segment.value != selected) {
-                    onChanged(segment.value);
-                  }
-                },
-              ),
+              if (expand)
+                Expanded(
+                  child: _PillSegmentButton(
+                    label: segment.label,
+                    selected: segment.value == selected,
+                    expanded: true,
+                    onTap: () {
+                      if (segment.value != selected) {
+                        onChanged(segment.value);
+                      }
+                    },
+                  ),
+                )
+              else
+                _PillSegmentButton(
+                  label: segment.label,
+                  selected: segment.value == selected,
+                  onTap: () {
+                    if (segment.value != selected) {
+                      onChanged(segment.value);
+                    }
+                  },
+                ),
           ],
         ),
       ),
@@ -65,11 +83,13 @@ class _PillSegmentButton extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.expanded = false,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final bool expanded;
 
   @override
   Widget build(BuildContext context) {
@@ -84,7 +104,11 @@ class _PillSegmentButton extends StatelessWidget {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          alignment: expanded ? Alignment.center : null,
+          padding: EdgeInsets.symmetric(
+            horizontal: expanded ? 10 : 12,
+            vertical: expanded ? 7 : 5,
+          ),
           decoration: BoxDecoration(
             color: selected ? PillSegmented.accent : Colors.transparent,
             borderRadius: BorderRadius.circular(999),
@@ -93,7 +117,7 @@ class _PillSegmentButton extends StatelessWidget {
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOut,
             style: GoogleFonts.figtree(
-              fontSize: 12.5,
+              fontSize: expanded ? 13.5 : 12.5,
               fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
               letterSpacing: -0.1,
               height: 1.15,
@@ -103,6 +127,7 @@ class _PillSegmentButton extends StatelessWidget {
               label,
               maxLines: 1,
               softWrap: false,
+              textAlign: expanded ? TextAlign.center : TextAlign.start,
             ),
           ),
         ),

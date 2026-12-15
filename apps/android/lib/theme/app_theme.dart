@@ -1,34 +1,41 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-/// Listening-room palette: ink surface, moss accent, warm paper text.
+/// B&W base + warm orange accent. Token names kept for call sites.
 abstract final class AppTheme {
-  static const ink = Color(0xFF0C1210);
-  static const inkLift = Color(0xFF15201C);
-  static const moss = Color(0xFF3D8B6E);
-  static const mossBright = Color(0xFF5CBA92);
-  static const lime = Color(0xFFC8F071);
-  static const paper = Color(0xFFF2EDE4);
-  static const paperMuted = Color(0xFFA8A297);
+  static const ink = Color(0xFF0A0A0A);
+  static const inkLift = Color(0xFF1A1A1A);
+  static const moss = Color(0xFF8A8A8A);
+  static const mossBright = Color(0xFFE0E0E0);
+
+  /// Primary CTA / selected highlight — warm orange.
+  static const lime = Color(0xFFFF8A3D);
+  static const paper = Color(0xFFF2F2F2);
+  static const paperMuted = Color(0xFF8A8A8A);
+
+  /// Destructive / error — softer coral-orange.
+  static const ember = Color(0xFFFF6B4A);
 
   static ThemeData dark() {
     final base =
         ColorScheme.fromSeed(
-          seedColor: moss,
+          seedColor: lime,
           brightness: Brightness.dark,
           surface: ink,
-          primary: mossBright,
-          secondary: lime,
+          primary: lime,
+          secondary: mossBright,
           tertiary: moss,
         ).copyWith(
           surface: ink,
           surfaceContainerHighest: inkLift,
           onSurface: paper,
           onSurfaceVariant: paperMuted,
-          primary: mossBright,
+          primary: lime,
           onPrimary: ink,
-          secondary: lime,
+          secondary: mossBright,
           onSecondary: ink,
+          error: ember,
+          onError: ink,
         );
 
     final display = GoogleFonts.syneTextTheme().apply(
@@ -79,7 +86,7 @@ abstract final class AppTheme {
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: ink,
-        indicatorColor: moss.withValues(alpha: 0.35),
+        indicatorColor: lime.withValues(alpha: 0.22),
         indicatorShape: const CircleBorder(),
         selectedIconTheme: const IconThemeData(color: lime),
         unselectedIconTheme: IconThemeData(color: paperMuted),
@@ -87,9 +94,9 @@ abstract final class AppTheme {
         unselectedLabelTextStyle: body.labelMedium?.copyWith(color: paperMuted),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: ink,
+        backgroundColor: inkLift,
         surfaceTintColor: Colors.transparent,
-        indicatorColor: moss.withValues(alpha: 0.35),
+        indicatorColor: lime.withValues(alpha: 0.22),
         indicatorShape: const CircleBorder(),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
@@ -99,7 +106,6 @@ abstract final class AppTheme {
           );
         }),
       ),
-      // Desktop: hand cursor on interactive Material controls.
       filledButtonTheme: FilledButtonThemeData(
         style: ButtonStyle(mouseCursor: WidgetStateMouseCursor.clickable),
       ),
