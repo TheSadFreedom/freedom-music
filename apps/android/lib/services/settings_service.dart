@@ -31,7 +31,9 @@ class SettingsService extends ChangeNotifier {
   static const _syncPlaysKey = 'sync_plays';
   static const _syncAliasesKey = 'sync_aliases';
   static const _syncPlaylistsKey = 'sync_playlists';
+  static const _syncArtistLinksKey = 'sync_artist_links';
   static const _syncCloudPlaylistKey = 'sync_cloud_playlist';
+  static const _showVerifiedBadgesKey = 'show_verified_badges';
   static Future<SettingsService> create() async {
     final prefs = await SharedPreferences.getInstance();
     return SettingsService(prefs);
@@ -101,11 +103,27 @@ class SettingsService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Yandex sync: artist streaming links (ЯМ / Spotify / YTM) + tracked.
+  bool get syncArtistLinks => _prefs.getBool(_syncArtistLinksKey) ?? true;
+
+  Future<void> setSyncArtistLinks(bool value) async {
+    await _prefs.setBool(_syncArtistLinksKey, value);
+    notifyListeners();
+  }
+
   /// Yandex sync + UI for system «Облако» playlist.
   bool get syncCloudPlaylist => _prefs.getBool(_syncCloudPlaylistKey) ?? true;
 
   Future<void> setSyncCloudPlaylist(bool value) async {
     await _prefs.setBool(_syncCloudPlaylistKey, value);
+    notifyListeners();
+  }
+
+  /// Yellow checkmarks on verified tracks / fully-verified artists.
+  bool get showVerifiedBadges => _prefs.getBool(_showVerifiedBadgesKey) ?? true;
+
+  Future<void> setShowVerifiedBadges(bool value) async {
+    await _prefs.setBool(_showVerifiedBadgesKey, value);
     notifyListeners();
   }
 

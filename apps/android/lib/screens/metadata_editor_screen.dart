@@ -77,6 +77,7 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
   final _formKey = GlobalKey<FormState>();
   bool _saving = false;
   bool _replacing = false;
+  bool _verified = false;
   String? _error;
 
   Uint8List? _newCoverBytes;
@@ -87,6 +88,7 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
   void initState() {
     super.initState();
     _track = widget.track;
+    _verified = _track.verified;
     final t = _track;
     _title = TextEditingController(text: metaFieldText(t.title));
     _note = TextEditingController(text: metaFieldText(t.note));
@@ -260,6 +262,7 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
       trackTotal: parsePos(_trackTotal.text),
       discNumber: parsePos(_discNumber.text),
       lyrics: _lyrics.text,
+      verified: _verified,
       coverBytes: _newCoverBytes,
       coverMime: _newCoverMime,
       removeCover: _removeCover,
@@ -446,6 +449,12 @@ class _MetadataEditorScreenState extends State<MetadataEditorScreen> {
                     ),
                   ),
                   const SizedBox(height: 22),
+                  _VerifiedToggle(
+                    value: _verified,
+                    enabled: !busy,
+                    onChanged: (v) => setState(() => _verified = v),
+                  ),
+                  const SizedBox(height: 16),
                   _sectionLabel('Основные'),
                   const SizedBox(height: 10),
                   _field(_title, 'Название', requiredField: true),
@@ -922,6 +931,68 @@ class _ChipAction extends StatelessWidget {
                     fontSize: 13,
                   ),
                 ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VerifiedToggle extends StatelessWidget {
+  const _VerifiedToggle({
+    required this.value,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final bool value;
+  final bool enabled;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppTheme.inkLift.withValues(alpha: 0.55),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: enabled ? () => onChanged(!value) : null,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Проверенный трек',
+                      style: GoogleFonts.figtree(
+                        color: AppTheme.paper,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Метка в библиотеке и плейлисте «Проверенные». В теги и путь файла не пишется.',
+                      style: GoogleFonts.figtree(
+                        color: AppTheme.paperMuted,
+                        fontSize: 12,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Checkbox(
+                value: value,
+                onChanged: enabled ? (v) => onChanged(v ?? false) : null,
+                activeColor: _kYellow,
+                checkColor: AppTheme.ink,
+                side: BorderSide(color: AppTheme.paper.withValues(alpha: 0.35)),
               ),
             ],
           ),

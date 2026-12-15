@@ -315,6 +315,9 @@ class _SettingsScreenState extends State<SettingsScreen>
     final crossfade = context.select<SettingsService, int>(
       (s) => s.crossfadeSeconds,
     );
+    final showVerifiedBadges = context.select<SettingsService, bool>(
+      (s) => s.showVerifiedBadges,
+    );
 
     return ListenableBuilder(
       listenable: Listenable.merge([library, library.jobUi, _tabs, sync]),
@@ -328,8 +331,8 @@ class _SettingsScreenState extends State<SettingsScreen>
           children: [
             const Positioned.fill(
               child: AmbientBackdrop(
-                accent: AppTheme.moss,
-                secondary: Color(0xFF24382F),
+                accent: Color(0xFF505050),
+                secondary: Color(0xFF2A2A2A),
               ),
             ),
             Column(
@@ -386,6 +389,13 @@ class _SettingsScreenState extends State<SettingsScreen>
                                     'Последний трек. Если его не было — случайный поток.',
                                 value: playOnStartup,
                                 onChanged: settings.setPlayOnStartup,
+                              ),
+                              _SettingSwitch(
+                                title: 'Галочки Verified',
+                                subtitle:
+                                    'У проверенных треков и у артистов, где все треки проверены.',
+                                value: showVerifiedBadges,
+                                onChanged: settings.setShowVerifiedBadges,
                               ),
                               _CrossfadeSlider(
                                 value: crossfade,
@@ -585,6 +595,18 @@ class _SettingsScreenState extends State<SettingsScreen>
                                         onChanged: busy
                                             ? null
                                             : settings.setSyncPlaylists,
+                                      ),
+                                      _SettingSwitch(
+                                        title: 'Ссылки артистов',
+                                        subtitle:
+                                            'ЯМ / Spotify / YouTube Music и отслеживание в Новинках.',
+                                        value: context.select<
+                                            SettingsService, bool>(
+                                          (s) => s.syncArtistLinks,
+                                        ),
+                                        onChanged: busy
+                                            ? null
+                                            : settings.setSyncArtistLinks,
                                       ),
                                       _SettingSwitch(
                                         title: 'Плейлист «Облако»',

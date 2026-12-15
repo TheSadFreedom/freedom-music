@@ -25,18 +25,8 @@ import '../widgets/track_meta_links.dart';
 import '../widgets/track_overflow_menu.dart';
 
 const _kChartGold = Color(0xFFE8C96A);
-const _kChartAmber = Color(0xFFFFDB4D);
-const _kChartSilver = Color(0xFFC8CDD6);
-const _kChartBronze = Color(0xFFD4A574);
 
 enum _RankDelta { up, down, same, newEntry }
-
-Color? _podiumColor(int rank) => switch (rank) {
-      1 => _kChartGold,
-      2 => _kChartSilver,
-      3 => _kChartBronze,
-      _ => null,
-    };
 
 class _ChartRow {
   const _ChartRow({
@@ -346,17 +336,17 @@ class _ChartScreenState extends State<ChartScreen> {
                             child: _ChartEmpty(text: 'Пока нет прослушиваний'),
                           )
                         else ...[
-                          if (trackPreview.isNotEmpty)
-                            _ChartPodium(
-                              rows: trackPreview,
-                              onPlayIndex: (i) => player.playTracks(
+                          for (var i = 0; i < trackPreview.length; i++)
+                            _ChartTrackRow(
+                              row: trackPreview[i],
+                              onPlay: () => player.playTracks(
                                 tracks,
                                 startIndex: i,
                               ),
-                              onEdit: (row) async {
+                              onEdit: () async {
                                 final ok = await openMetadataEditor(
                                   context,
-                                  row.entry.track,
+                                  trackPreview[i].entry.track,
                                 );
                                 if (ok && mounted) _reload();
                               },
@@ -785,265 +775,6 @@ class _ChartSeeAllButton extends StatelessWidget {
   }
 }
 
-class _ChartPodium extends StatelessWidget {
-  const _ChartPodium({
-    required this.rows,
-    required this.onPlayIndex,
-    required this.onEdit,
-  });
-
-  final List<_ChartRow> rows;
-  final void Function(int index) onPlayIndex;
-  final void Function(_ChartRow row) onEdit;
-
-  @override
-  Widget build(BuildContext context) {
-    final top = rows.first;
-    final rest = rows.skip(1).toList();
-    return Column(
-      children: [
-        _ChartCrownCard(
-          row: top,
-          onPlay: () => onPlayIndex(0),
-          onEdit: () => onEdit(top),
-        ),
-        for (var i = 0; i < rest.length; i++)
-          SizedBox(
-            height: 68,
-            child: _ChartTrackRow(
-              row: rest[i],
-              onPlay: () => onPlayIndex(i + 1),
-              onEdit: () => onEdit(rest[i]),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-class _ChartCrownCard extends StatelessWidget {
-  const _ChartCrownCard({
-    required this.row,
-    required this.onPlay,
-    required this.onEdit,
-  });
-
-  final _ChartRow row;
-  final VoidCallback onPlay;
-  final VoidCallback onEdit;
-
-  @override
-  Widget build(BuildContext context) {
-    final track = row.entry.track;
-    final playing = PlayingTrack.watch(context, track.trackKey);
-    final cover = track.coverPath;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-      child: TrackContextMenu(
-        actions: [
-          TrackMenuAction(
-            icon: Icons.edit_outlined,
-            label: 'Метаданные',
-            onSelected: onEdit,
-          ),
-          TrackMenuAction(
-            icon: Icons.queue_music_rounded,
-            label: 'В плейлист',
-            onSelected: () => addTrackToPlaylist(context, track),
-          ),
-          TrackMenuAction(
-            icon: Icons.delete_outline_rounded,
-            label: 'В корзину',
-            destructive: true,
-            onSelected: () => moveTrackToTrash(context, track),
-          ),
-        ],
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onPlay,
-            onLongPress: onEdit,
-            borderRadius: BorderRadius.circular(20),
-            child: Ink(
-              height: 148,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: _kChartGold.withValues(alpha: 0.28),
-                ),
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    const Color(0xFF2A2418),
-                    AppTheme.inkLift,
-                    playing
-                        ? PlayingTrack.accent.withValues(alpha: 0.18)
-                        : const Color(0xFF1A1712),
-                  ],
-                ),
-              ),
-              child: Stack(
-                children: [
-                  Positioned(
-                    right: -20,
-                    top: -28,
-                    child: IgnorePointer(
-                      child: Container(
-                        width: 140,
-                        height: 140,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: _kChartGold.withValues(alpha: 0.07),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
-                    child: Row(
-                      children: [
-                        Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            TrackCoverPlay(
-                              path: cover,
-                              size: 112,
-                              onPlay: onPlay,
-                            ),
-                            Positioned(
-                              left: -6,
-                              top: -6,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: _kChartGold,
-                                  borderRadius: BorderRadius.circular(8),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: _kChartGold.withValues(alpha: 0.35),
-                                      blurRadius: 10,
-                                      offset: const Offset(0, 3),
-                                    ),
-                                  ],
-                                ),
-                                child: Text(
-                                  '#1',
-                                  style: GoogleFonts.syne(
-                                    color: const Color(0xFF1A1408),
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Row(
-                                children: [
-                                  _DeltaIcon(delta: row.delta),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    'ЛИДЕР',
-                                    style: GoogleFonts.syne(
-                                      color: _kChartGold,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 1.6,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              TrackMetaLinks(
-                                track: track,
-                                titleStyle: GoogleFonts.syne(
-                                  color: playing
-                                      ? PlayingTrack.accent
-                                      : AppTheme.paper,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w700,
-                                  height: 1.15,
-                                ),
-                                artistStyle: GoogleFonts.figtree(
-                                  color: AppTheme.paperMuted,
-                                  fontSize: 14,
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              Row(
-                                children: [
-                                  if (row.entry.playCount > 0)
-                                    _ChartStatChip(
-                                      icon: Icons.graphic_eq_rounded,
-                                      label: '${row.entry.playCount}',
-                                    ),
-                                  const SizedBox(width: 8),
-                                  _ChartStatChip(
-                                    icon: Icons.schedule_rounded,
-                                    label: formatTrackDuration(track.durationMs),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ChartStatChip extends StatelessWidget {
-  const _ChartStatChip({required this.icon, required this.label});
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 13, color: AppTheme.paperMuted),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: GoogleFonts.figtree(
-              color: AppTheme.paperMuted,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _ChartSectionHeader extends StatelessWidget {
   const _ChartSectionHeader({
     required this.title,
@@ -1280,7 +1011,6 @@ class _AlbumChartTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final artistName = splitArtists(row.artist).first;
-    final podium = _podiumColor(row.rank);
     return TrackContextMenu(
       actions: releaseMenuActions(
         context,
@@ -1306,7 +1036,10 @@ class _AlbumChartTile extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Row(
               children: [
-                _RankBadge(rank: row.rank, delta: row.delta, accent: podium),
+                SizedBox(
+                  width: 36,
+                  child: Center(child: _RankText(rank: row.rank)),
+                ),
                 const SizedBox(width: 4),
                 TrackCoverPlay(
                   path:
@@ -1389,7 +1122,6 @@ class _ChartTrackRow extends StatelessWidget {
     final track = row.entry.track;
     final plays = row.entry.playCount;
     final playing = PlayingTrack.watch(context, track.trackKey);
-    final podium = _podiumColor(row.rank);
 
     return TrackContextMenu(
       actions: [
@@ -1421,10 +1153,11 @@ class _ChartTrackRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Row(
               children: [
-                _RankBadge(
-                  rank: row.rank,
-                  delta: row.delta,
-                  accent: playing ? PlayingTrack.accent : podium,
+                SizedBox(
+                  width: 36,
+                  child: Center(
+                    child: _RankText(rank: row.rank, playing: playing),
+                  ),
                 ),
                 const SizedBox(width: 4),
                 TrackCoverPlay(
@@ -1466,113 +1199,31 @@ class _ChartTrackRow extends StatelessWidget {
   }
 }
 
-class _RankBadge extends StatelessWidget {
-  const _RankBadge({
-    required this.rank,
-    required this.delta,
-    this.accent,
-  });
+class _RankText extends StatelessWidget {
+  const _RankText({required this.rank, this.playing = false});
 
   final int rank;
-  final _RankDelta delta;
-  final Color? accent;
+  final bool playing;
 
   @override
   Widget build(BuildContext context) {
-    final color = accent ?? AppTheme.paperMuted;
-    return SizedBox(
-      width: 42,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            '$rank',
-            style: GoogleFonts.syne(
-              color: color,
-              fontWeight: FontWeight.w800,
-              fontSize: accent != null ? 16 : 14,
-            ),
-          ),
-          const SizedBox(height: 2),
-          _DeltaIcon(delta: delta),
-        ],
+    final top3 = rank <= 3;
+    final top10 = rank <= 10;
+    final color = playing
+        ? PlayingTrack.accent
+        : top3
+        ? AppTheme.lime
+        : AppTheme.paperMuted;
+
+    return Text(
+      '',
+      style: GoogleFonts.syne(
+        color: color,
+        fontWeight: FontWeight.w800,
+        fontSize: top10 ? 16 : 14,
+        height: 1,
+        letterSpacing: -0.3,
       ),
     );
   }
 }
-
-class _DeltaIcon extends StatelessWidget {
-  const _DeltaIcon({required this.delta});
-
-  final _RankDelta delta;
-
-  @override
-  Widget build(BuildContext context) {
-    return switch (delta) {
-      _RankDelta.up => const _TrendTriangle(up: true),
-      _RankDelta.down => const _TrendTriangle(up: false),
-      _RankDelta.newEntry => Text(
-          'new',
-          style: GoogleFonts.figtree(
-            color: _kChartAmber,
-            fontSize: 9,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-      _RankDelta.same => Container(
-          width: 8,
-          height: 1.5,
-          margin: const EdgeInsets.symmetric(vertical: 5),
-          color: AppTheme.paperMuted.withValues(alpha: 0.65),
-        ),
-    };
-  }
-}
-
-class _TrendTriangle extends StatelessWidget {
-  const _TrendTriangle({required this.up});
-
-  final bool up;
-
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      size: const Size(10, 7),
-      painter: _TrianglePainter(
-        color: up ? const Color(0xFF3DDC84) : const Color(0xFFFF5C5C),
-        pointUp: up,
-      ),
-    );
-  }
-}
-
-class _TrianglePainter extends CustomPainter {
-  _TrianglePainter({required this.color, required this.pointUp});
-
-  final Color color;
-  final bool pointUp;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path();
-    if (pointUp) {
-      path
-        ..moveTo(size.width / 2, 0)
-        ..lineTo(size.width, size.height)
-        ..lineTo(0, size.height)
-        ..close();
-    } else {
-      path
-        ..moveTo(0, 0)
-        ..lineTo(size.width, 0)
-        ..lineTo(size.width / 2, size.height)
-        ..close();
-    }
-    canvas.drawPath(path, Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(covariant _TrianglePainter old) =>
-      old.color != color || old.pointUp != pointUp;
-}
-

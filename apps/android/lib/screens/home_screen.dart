@@ -629,6 +629,7 @@ class _SearchResults extends StatelessWidget {
             child: _SearchRow(
               title: track.displayTitle,
               note: track.displayNote,
+              verified: track.verified,
               subtitle: track.displayArtist,
               leading: _CoverMark(path: track.coverPath, size: 52),
               titleColor: PlayingTrack.titleColor(playing),
@@ -761,12 +762,14 @@ class _SearchRow extends StatelessWidget {
     required this.leading,
     required this.onTap,
     this.note,
+    this.verified = false,
     this.titleColor = AppTheme.paper,
     this.highlighted = false,
   });
 
   final String title;
   final String? note;
+  final bool verified;
   final String subtitle;
   final Widget leading;
   final VoidCallback onTap;
@@ -794,6 +797,7 @@ class _SearchRow extends StatelessWidget {
                     TrackTitleLine(
                       title: title,
                       note: note,
+                      verified: verified,
                       style: GoogleFonts.figtree(
                         color: titleColor,
                         fontWeight: PlayingTrack.titleWeight(highlighted),

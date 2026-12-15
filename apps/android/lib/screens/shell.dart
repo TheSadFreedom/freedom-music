@@ -8,9 +8,10 @@ import '../utils/breakpoints.dart';
 import '../widgets/ambient_backdrop.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/player_expansion.dart';
+import 'artists_screen.dart';
 import 'chart_screen.dart';
 import 'home_screen.dart';
-import 'playlists_screen.dart';
+import 'library_hub_screen.dart';
 import 'settings_screen.dart';
 
 class AppShell extends StatefulWidget {
@@ -30,8 +31,9 @@ class _AppShellState extends State<AppShell> {
   final List<int> _tabHistory = [];
 
   /// Per-tab navigators so detail pages don't cover the mini player.
+  /// Indices: 0..3 content, 4 settings.
   final List<GlobalKey<NavigatorState>> _navKeys = List.generate(
-    4,
+    5,
     (_) => GlobalKey<NavigatorState>(),
   );
 
@@ -49,6 +51,8 @@ class _AppShellState extends State<AppShell> {
     super.dispose();
   }
 
+  static const _settingsTab = 4;
+
   static const _navItems = <_NavItem>[
     _NavItem(
       icon: Icons.home_outlined,
@@ -56,14 +60,19 @@ class _AppShellState extends State<AppShell> {
       label: 'Главная',
     ),
     _NavItem(
-      icon: Icons.ssid_chart_rounded,
-      selectedIcon: Icons.ssid_chart_rounded,
-      label: 'Чарты',
+      icon: Icons.person_outline,
+      selectedIcon: Icons.person,
+      label: 'Артисты',
     ),
     _NavItem(
-      icon: Icons.queue_music_outlined,
-      selectedIcon: Icons.queue_music,
-      label: 'Плейлисты',
+      icon: Icons.ssid_chart_rounded,
+      selectedIcon: Icons.ssid_chart_rounded,
+      label: 'Чарт',
+    ),
+    _NavItem(
+      icon: Icons.library_music_outlined,
+      selectedIcon: Icons.library_music,
+      label: 'Коллекция',
     ),
     _NavItem(
       icon: Icons.settings_outlined,
@@ -75,8 +84,9 @@ class _AppShellState extends State<AppShell> {
   Widget _tabRoot(int index) {
     final page = switch (index) {
       0 => HomeScreen(key: _homeKey),
-      1 => const ChartScreen(),
-      2 => const PlaylistsScreen(),
+      1 => const ArtistsScreen(),
+      2 => const ChartScreen(),
+      3 => const LibraryHubScreen(),
       _ => const SettingsScreen(),
     };
 
@@ -84,16 +94,15 @@ class _AppShellState extends State<AppShell> {
       fit: StackFit.expand,
       children: [
         // SettingsScreen рисует свой AmbientBackdrop.
-        if (index == 1 || index == 2)
+        if (index != 0 && index != _settingsTab)
           AmbientBackdrop(
             accent: switch (index) {
-              1 => const Color(0xFF8B6B3D),
-              _ => const Color(0xFF5A3A6E),
+              1 => const Color(0xFF3A3A3A),
+              2 => const Color(0xFF505050),
+              3 => const Color(0xFF484848),
+              _ => AppTheme.moss,
             },
-            secondary: switch (index) {
-              1 => const Color(0xFF5A3A2A),
-              _ => const Color(0xFF3D2A5C),
-            },
+            secondary: const Color(0xFF2A2A2A),
           ),
         page,
       ],

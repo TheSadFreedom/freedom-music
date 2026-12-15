@@ -143,6 +143,7 @@ class LibraryService extends ChangeNotifier {
   Map<String, List<Track>>? _artistCache;
   Map<String, List<Track>>? _producerCache;
   List<ReleaseCalendarSection>? _calendarCache;
+  Set<String>? _artistsWithOwnReleasesCache;
 
   void _dropSlices() {
     _catalogCache = null;
@@ -150,6 +151,7 @@ class LibraryService extends ChangeNotifier {
     _artistCache = null;
     _producerCache = null;
     _calendarCache = null;
+    _artistsWithOwnReleasesCache = null;
   }
 
   void _ensureTrackSlices() {
@@ -369,6 +371,20 @@ class LibraryService extends ChangeNotifier {
   /// Name shown on the producer card. Track tags are not rewritten.
   String producerCardName(String producerName) =>
       _cardName(producerName, _producerAliasToCard);
+
+  /// Artist cards for the Artists tab.
+  Map<String, List<Track>> tracksByArtistForTab() => tracksByArtist();
+
+  /// Cached lowercase card keys with at least one own release (not guest-only).
+  bool artistCardHasOwnReleases(String cardName) {
+    _ensureTrackSlices();
+    final cache = _artistsWithOwnReleasesCache ??=
+        computeArtistsWithOwnReleaseKeys(
+          _catalogCache!,
+          cardName: artistCardName,
+        );
+    return cache.contains(cardName.trim().toLowerCase());
+  }
 
   List<String> aliasLabelsForCard(String cardName) {
     return _aliasLabelsByCard[normalizeTag(cardName)] ?? const [];

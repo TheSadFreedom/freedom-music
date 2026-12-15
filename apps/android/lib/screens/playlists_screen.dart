@@ -29,10 +29,13 @@ import 'calendar_screen.dart';
 import 'genres_screen.dart';
 
 const _yellow = Color(0xFFFFDB4D);
-const _kPlaylistsAccent = Color(0xFFB8A0E8);
+const _kPlaylistsAccent = AppTheme.lime;
 
 class PlaylistsScreen extends StatelessWidget {
-  const PlaylistsScreen({super.key});
+  const PlaylistsScreen({super.key, this.embedded = false});
+
+  /// When true, hub supplies the page title — hide the local hero header.
+  final bool embedded;
 
   @override
   Widget build(BuildContext context) {
@@ -51,9 +54,10 @@ class PlaylistsScreen extends StatelessWidget {
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _PlaylistsHeroHeader(
-              subtitle: '$total · свои, жанры, календарь и системные',
-            ),
+            if (!embedded)
+              _PlaylistsHeroHeader(
+                subtitle: '$total · свои, жанры, календарь и системные',
+              ),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.only(bottom: 88),
@@ -71,13 +75,13 @@ class PlaylistsScreen extends StatelessWidget {
                   ),
                   if (mine.isEmpty)
                     const Padding(
-                      padding: EdgeInsets.fromLTRB(20, 4, 20, 12),
+                      padding: EdgeInsets.fromLTRB(12, 4, 12, 12),
                       child: _PlaylistsEmptyHint(
                         text: 'Своих плейлистов пока нет — создайте первый.',
                       ),
                     )
                   else
-                    _CoverCarousel(
+                    _CoverGrid(
                       items: [
                         for (final pl in mine)
                           _itemForPlaylist(
@@ -102,7 +106,7 @@ class PlaylistsScreen extends StatelessWidget {
                         ],
                       ),
                     ),
-                    _CoverCarousel(
+                    _CoverGrid(
                       items: [
                         for (final entry in genres.entries)
                           _itemForGenre(context, entry.key, entry.value),
@@ -118,7 +122,7 @@ class PlaylistsScreen extends StatelessWidget {
                       ),
                     ),
                   ),
-                  _CoverCarousel(
+                  _CoverGrid(
                     items: [
                       _itemForCalendar(context, releaseCount),
                     ],
@@ -139,7 +143,7 @@ class PlaylistsScreen extends StatelessWidget {
                       ],
                     ),
                   ),
-                  _CoverCarousel(
+                  _CoverGrid(
                     items: [
                       for (final pl in system)
                         _itemForPlaylist(
@@ -155,7 +159,7 @@ class PlaylistsScreen extends StatelessWidget {
           ],
         ),
         Positioned(
-          right: 20,
+          right: 16,
           bottom: 16,
           child: _NewPlaylistButton(onPressed: () => _create(context)),
         ),
@@ -534,19 +538,19 @@ class _SectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 16, 10),
+      padding: const EdgeInsets.fromLTRB(12, 14, 8, 8),
       child: InkWell(
         mouseCursor:
             onTap == null ? SystemMouseCursors.basic : SystemMouseCursors.click,
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
+          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
           child: Row(
             children: [
               Container(
                 width: 3,
-                height: 22,
+                height: 18,
                 decoration: BoxDecoration(
                   color: _kPlaylistsAccent,
                   borderRadius: BorderRadius.circular(2),
@@ -557,27 +561,28 @@ class _SectionTitle extends StatelessWidget {
                 title,
                 style: GoogleFonts.syne(
                   color: AppTheme.paper,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
                 ),
               ),
               if (subtitle != null) ...[
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
+                    horizontal: 7,
                     vertical: 2,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.06),
+                    color: _kPlaylistsAccent.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
                     subtitle!,
                     style: GoogleFonts.figtree(
-                      color: AppTheme.paperMuted,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
+                      color: _kPlaylistsAccent,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
@@ -586,7 +591,7 @@ class _SectionTitle extends StatelessWidget {
               if (onTap != null)
                 Icon(
                   Icons.chevron_right_rounded,
-                  color: _kPlaylistsAccent.withValues(alpha: 0.75),
+                  color: AppTheme.paperMuted.withValues(alpha: 0.8),
                 ),
             ],
           ),
@@ -596,22 +601,31 @@ class _SectionTitle extends StatelessWidget {
   }
 }
 
-class _CoverCarousel extends StatelessWidget {
-  const _CoverCarousel({required this.items});
+class _CoverGrid extends StatelessWidget {
+  const _CoverGrid({required this.items});
 
   final List<_CoverItem> items;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 248,
-      child: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        scrollDirection: Axis.horizontal,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
         itemCount: items.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 14),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 3,
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 10,
+          childAspectRatio: 0.68,
+        ),
         itemBuilder: (context, index) {
-          return _CoverCard(item: items[index], featured: index == 0);
+          return _CoverCard(
+            item: items[index],
+            width: null,
+            featured: index == 0,
+          );
         },
       ),
     );
@@ -633,13 +647,13 @@ class _CoverCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final path = item.coverPath;
     final systemKind = item.systemKind;
-    final radius = featured ? 16.0 : 12.0;
+    const radius = 14.0;
     Widget cover;
     if (path != null && File(path).existsSync()) {
       cover = fileCover(
         context,
         path,
-        logicalSize: width ?? 180,
+        logicalSize: width ?? 140,
       );
     } else if (item.mosaic.isNotEmpty) {
       cover = PlaylistCoverMosaic(paths: item.mosaic);
@@ -651,7 +665,7 @@ class _CoverCard extends StatelessWidget {
         child: Icon(
           item.icon ?? Icons.queue_music,
           color: item.iconColor ?? _kPlaylistsAccent,
-          size: 40,
+          size: 28,
         ),
       );
       final playlistId = item.playlistId;
@@ -663,106 +677,105 @@ class _CoverCard extends StatelessWidget {
             );
     }
 
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(radius),
+                  border: featured
+                      ? Border.all(
+                          color: _kPlaylistsAccent.withValues(alpha: 0.4),
+                        )
+                      : Border.all(
+                          color: AppTheme.paper.withValues(alpha: 0.06),
+                        ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: featured
+                          ? _kPlaylistsAccent.withValues(alpha: 0.16)
+                          : Colors.black.withValues(alpha: 0.28),
+                      blurRadius: featured ? 14 : 10,
+                      offset: const Offset(0, 5),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(radius),
+                  child: cover,
+                ),
+              ),
+              if (item.onRename != null || item.onDelete != null)
+                Positioned(
+                  top: 2,
+                  right: 2,
+                  child: PopupMenuButton<String>(
+                    tooltip: 'Ещё',
+                    color: AppTheme.inkLift,
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(
+                      Icons.more_horiz,
+                      color: Colors.white,
+                      size: 18,
+                    ),
+                    onSelected: (value) {
+                      if (value == 'rename') item.onRename?.call();
+                      if (value == 'delete') item.onDelete?.call();
+                    },
+                    itemBuilder: (_) => [
+                      if (item.onRename != null)
+                        const PopupMenuItem(
+                          value: 'rename',
+                          child: Text('Переименовать'),
+                        ),
+                      if (item.onDelete != null)
+                        const PopupMenuItem(
+                          value: 'delete',
+                          child: Text('Удалить'),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          item.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: GoogleFonts.figtree(
+            color: AppTheme.paper,
+            fontWeight: FontWeight.w700,
+            fontSize: 12.5,
+            height: 1.15,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          '${item.kind} · ${item.meta}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: GoogleFonts.figtree(
+            color: AppTheme.paperMuted,
+            fontSize: 10.5,
+            height: 1.15,
+          ),
+        ),
+      ],
+    );
+
     return InkWell(
       mouseCursor: SystemMouseCursors.click,
       onTap: item.onOpen,
       borderRadius: BorderRadius.circular(radius),
-      child: SizedBox(
-        width: width,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Stack(
-              children: [
-                Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(radius),
-                    border: featured
-                        ? Border.all(
-                            color: _kPlaylistsAccent.withValues(alpha: 0.35),
-                          )
-                        : null,
-                    boxShadow: [
-                      BoxShadow(
-                        color: featured
-                            ? _kPlaylistsAccent.withValues(alpha: 0.18)
-                            : Colors.black.withValues(alpha: 0.35),
-                        blurRadius: featured ? 18 : 14,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(radius),
-                    child: AspectRatio(aspectRatio: 1, child: cover),
-                  ),
-                ),
-                if (item.onRename != null || item.onDelete != null)
-                  Positioned(
-                    top: 4,
-                    right: 4,
-                    child: PopupMenuButton<String>(
-                      tooltip: 'Ещё',
-                      color: AppTheme.inkLift,
-                      icon: const Icon(
-                        Icons.more_horiz,
-                        color: Colors.white,
-                        size: 20,
-                      ),
-                      onSelected: (value) {
-                        if (value == 'rename') item.onRename?.call();
-                        if (value == 'delete') item.onDelete?.call();
-                      },
-                      itemBuilder: (_) => [
-                        if (item.onRename != null)
-                          const PopupMenuItem(
-                            value: 'rename',
-                            child: Text('Переименовать'),
-                          ),
-                        if (item.onDelete != null)
-                          const PopupMenuItem(
-                            value: 'delete',
-                            child: Text('Удалить'),
-                          ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              item.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.figtree(
-                color: AppTheme.paper,
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
-                height: 1.2,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              item.kind,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.figtree(
-                color: AppTheme.paperMuted,
-                fontSize: 12,
-              ),
-            ),
-            Text(
-              item.meta,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.figtree(
-                color: AppTheme.paperMuted.withValues(alpha: 0.85),
-                fontSize: 12,
-              ),
-            ),
-          ],
-        ),
-      ),
+      child: width == null
+          ? body
+          : SizedBox(width: width, child: body),
     );
   }
 }
@@ -827,12 +840,12 @@ class _PlaylistGridScreen extends StatelessWidget {
       body: Stack(
         children: [
           GridView.builder(
-            padding: EdgeInsets.fromLTRB(24, 8, 24, onCreate == null ? 48 : 80),
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 180,
-              mainAxisSpacing: 18,
-              crossAxisSpacing: 14,
-              childAspectRatio: 0.62,
+            padding: EdgeInsets.fromLTRB(12, 8, 12, onCreate == null ? 48 : 80),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 10,
+              childAspectRatio: 0.68,
             ),
             itemCount: items.length,
             itemBuilder: (context, index) {
@@ -861,7 +874,7 @@ class _NewPlaylistButton extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       elevation: 6,
-      shadowColor: _kPlaylistsAccent.withValues(alpha: 0.45),
+      shadowColor: _kPlaylistsAccent.withValues(alpha: 0.4),
       shape: const CircleBorder(),
       child: InkWell(
         onTap: onPressed,
@@ -870,21 +883,21 @@ class _NewPlaylistButton extends StatelessWidget {
         child: Ink(
           width: 52,
           height: 52,
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             shape: BoxShape.circle,
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                Color(0xFFD4C4F5),
-                _kPlaylistsAccent,
-                Color(0xFF8E74C8),
+                AppTheme.lime.withValues(alpha: 0.95),
+                AppTheme.lime,
+                const Color(0xFFE06A28),
               ],
             ),
           ),
           child: const Icon(
             Icons.add_rounded,
-            color: Color(0xFF1A1424),
+            color: AppTheme.ink,
             size: 28,
           ),
         ),

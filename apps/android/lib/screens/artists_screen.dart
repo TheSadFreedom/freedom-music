@@ -1,28 +1,50 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../models/track.dart';
+import '../new_releases/watchlist_store.dart';
 import '../services/library_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/cover_image.dart';
+import '../widgets/pill_segmented.dart';
+import '../widgets/verified_badge.dart';
 import 'artist_detail_screen.dart';
 
-const _kArtistsAccent = Color(0xFF8BB8D4);
-const _kProducersAccent = Color(0xFFA8D080);
-const _kPodiumGold = Color(0xFFE8C96A);
-const _kPodiumSilver = Color(0xFFC8CDD6);
-const _kPodiumBronze = Color(0xFFD4A574);
+enum _PeopleMode { artists, producers }
 
-Color? _podiumColor(int rank) => switch (rank) {
-      1 => _kPodiumGold,
-      2 => _kPodiumSilver,
-      3 => _kPodiumBronze,
-      _ => null,
-    };
+enum _ArtistSort { plays, tracks, name }
+
+class _SortOption {
+  const _SortOption({
+    required this.value,
+    required this.label,
+    required this.icon,
+  });
+
+  final _ArtistSort value;
+  final String label;
+  final IconData icon;
+}
+
+const _sortOptions = <_SortOption>[
+  _SortOption(
+    value: _ArtistSort.plays,
+    label: 'Прослушивания',
+    icon: Icons.headphones_rounded,
+  ),
+  _SortOption(
+    value: _ArtistSort.tracks,
+    label: 'Треки',
+    icon: Icons.music_note_rounded,
+  ),
+  _SortOption(
+    value: _ArtistSort.name,
+    label: 'А–Я',
+    icon: Icons.sort_by_alpha_rounded,
+  ),
+];
 
 class _ArtistRow {
   const _ArtistRow({
@@ -30,27 +52,24 @@ class _ArtistRow {
     required this.tracks,
     required this.playCount,
     required this.rank,
+    required this.trackCount,
+    required this.allVerified,
+    required this.coverPath,
   });
 
   final String name;
   final List<Track> tracks;
   final int playCount;
   final int rank;
-
-  int get trackCount => tracks.length;
-
-  String? coverFromTracks() {
-    for (final t in tracks) {
-      final p = t.coverPath;
-      if (p != null && File(p).existsSync()) return p;
-    }
-    return null;
-  }
+  final int trackCount;
+  final bool allVerified;
+  final String? coverPath;
 }
 
 class ArtistsScreen extends StatefulWidget {
   const ArtistsScreen({super.key, this.producers = false});
 
+  /// When true, open on the Producers segment (e.g. from Chart hub).
   final bool producers;
 
   @override
@@ -64,18 +83,46 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
   final _number = NumberFormat('#,###', 'ru');
   final _searchController = TextEditingController();
   String _query = '';
+  late _PeopleMode _mode =
+      widget.producers ? _PeopleMode.producers : _PeopleMode.artists;
+  _ArtistSort _sort = _ArtistSort.plays;
+  Set<String> _trackedNames = {};
 
-  Color get _accent =>
-      widget.producers ? _kProducersAccent : _kArtistsAccent;
+  List<_ArtistRow> _rows = const [];
+  int? _rowsCacheKey;
+
+  bool get _isProducers => _mode == _PeopleMode.producers;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadPlayCounts());
+    WatchlistStore.revision.addListener(_loadTrackedNames);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadPlayCounts();
+      _loadTrackedNames();
+    });
+  }
+
+  Future<void> _loadTrackedNames() async {
+    try {
+      final paths = context.read<LibraryService>().paths;
+      final list = await WatchlistStore.inDataDir(paths.dataDir).load();
+      if (!mounted) return;
+      setState(() {
+        _trackedNames = {
+          for (final a in list)
+            if (a.tracked) WatchlistStore.normalizeName(a.name),
+        };
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _trackedNames = {});
+    }
   }
 
   @override
   void dispose() {
+    WatchlistStore.revision.removeListener(_loadTrackedNames);
     _searchController.dispose();
     super.dispose();
   }
@@ -90,73 +137,110 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
       _playCounts = counts;
       _loadingCounts = false;
       _refreshing = false;
+      _rowsCacheKey = null;
     });
   }
 
-  List<_ArtistRow> _sortedRows(
-    Map<String, List<Track>> artists,
-    LibraryService library,
-  ) {
-    final rows = artists.entries.map((e) {
-      final plays = e.value.fold<int>(
-        0,
-        (sum, t) => sum + (_playCounts[t.trackKey] ?? 0),
-      );
-      return _ArtistRow(
-        name: e.key,
-        tracks: e.value,
-        playCount: plays,
-        rank: 0,
-      );
-    }).toList();
+  static String? _coverFromTracks(List<Track> tracks) {
+    for (final t in tracks) {
+      final path = t.coverPath;
+      if (path != null && path.isNotEmpty) return path;
+    }
+    return null;
+  }
 
-    // Chart rank is always by plays (all-time top).
-    final byPlays = List<_ArtistRow>.from(rows)
-      ..sort((a, b) {
-        final byPlay = b.playCount.compareTo(a.playCount);
-        if (byPlay != 0) return byPlay;
-        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-      });
-    final rankByName = <String, int>{
-      for (var i = 0; i < byPlays.length; i++) byPlays[i].name: i + 1,
-    };
-
-    var ranked = rows
-        .map(
-          (r) => _ArtistRow(
-            name: r.name,
-            tracks: r.tracks,
-            playCount: r.playCount,
-            rank: rankByName[r.name] ?? 0,
-          ),
-        )
-        .toList();
+  List<_ArtistRow> _ensureRows(LibraryService library) {
+    final source = _isProducers
+        ? library.tracksByProducer()
+        : library.tracksByArtistForTab();
+    final key = Object.hash(
+      _mode,
+      identityHashCode(source),
+      identityHashCode(_playCounts),
+      library.playStatsEpoch,
+      _query,
+      _sort,
+      _loadingCounts,
+    );
+    if (_rowsCacheKey == key) return _rows;
 
     final q = _query.trim();
-    if (q.isNotEmpty) {
-      ranked = ranked
-          .where(
-            (r) => widget.producers
-                ? library.producerCardMatchesQuery(r.name, q)
-                : library.artistCardMatchesQuery(r.name, q),
-          )
-          .toList();
+    final filtered = <MapEntry<String, List<Track>>>[];
+    for (final e in source.entries) {
+      if (_isProducers) {
+        if (q.isNotEmpty && !library.producerCardMatchesQuery(e.key, q)) {
+          continue;
+        }
+      } else if (q.isNotEmpty) {
+        if (!library.artistCardMatchesQuery(e.key, q)) continue;
+      } else if (!library.artistCardHasOwnReleases(e.key)) {
+        continue;
+      }
+      filtered.add(e);
     }
 
-    ranked.sort((a, b) => a.rank.compareTo(b.rank));
-    return ranked;
+    final rows = <_ArtistRow>[
+      for (final e in filtered)
+        _ArtistRow(
+          name: e.key,
+          tracks: e.value,
+          playCount: e.value.fold<int>(
+            0,
+            (sum, t) => sum + (_playCounts[t.trackKey] ?? 0),
+          ),
+          rank: 0,
+          trackCount: e.value.length,
+          allVerified: e.value.isNotEmpty && e.value.every((t) => t.verified),
+          coverPath: _coverFromTracks(e.value),
+        ),
+    ];
+
+    int byName(_ArtistRow a, _ArtistRow b) =>
+        a.name.toLowerCase().compareTo(b.name.toLowerCase());
+
+    rows.sort((a, b) {
+      final byPlay = b.playCount.compareTo(a.playCount);
+      if (byPlay != 0) return byPlay;
+      return byName(a, b);
+    });
+    final rankByName = <String, int>{
+      for (var i = 0; i < rows.length; i++) rows[i].name: i + 1,
+    };
+
+    for (var i = 0; i < rows.length; i++) {
+      final r = rows[i];
+      rows[i] = _ArtistRow(
+        name: r.name,
+        tracks: r.tracks,
+        playCount: r.playCount,
+        rank: rankByName[r.name] ?? 0,
+        trackCount: r.trackCount,
+        allVerified: r.allVerified,
+        coverPath: r.coverPath,
+      );
+    }
+
+    rows.sort((a, b) {
+      switch (_sort) {
+        case _ArtistSort.plays:
+          final byPlay = b.playCount.compareTo(a.playCount);
+          if (byPlay != 0) return byPlay;
+          return byName(a, b);
+        case _ArtistSort.tracks:
+          final byTracks = b.trackCount.compareTo(a.trackCount);
+          if (byTracks != 0) return byTracks;
+          return byName(a, b);
+        case _ArtistSort.name:
+          return byName(a, b);
+      }
+    });
+
+    _rows = rows;
+    _rowsCacheKey = key;
+    return _rows;
   }
 
-  int _crossAxisCount(double width) {
-    if (width >= 1400) return 6;
-    if (width >= 1100) return 5;
-    if (width >= 900) return 5;
-    if (width >= 700) return 4;
-    if (width >= 520) return 3;
-    return 2;
-  }
-
-  Future<void> _openDetail(_ArtistRow row) async {
+  Future<void> _openArtist(_ArtistRow row) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ArtistDetailScreen(
@@ -165,283 +249,362 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
           playCount: row.playCount,
           chartRank: row.rank,
           trackPlayCounts: _playCounts,
-          byProducer: widget.producers,
+          byProducer: _isProducers,
         ),
       ),
     );
-    await _loadPlayCounts();
+    await Future.wait([
+      _loadPlayCounts(),
+      if (!_isProducers) _loadTrackedNames(),
+    ]);
+  }
+
+  void _setMode(_PeopleMode mode) {
+    if (_mode == mode) return;
+    setState(() {
+      _mode = mode;
+      _rowsCacheKey = null;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final library = context.watch<LibraryService>();
-    final artists = widget.producers
-        ? library.tracksByProducer()
-        : library.tracksByArtist();
-    final eyebrow = widget.producers ? 'ПРОДЮСЕРЫ' : 'АРТИСТЫ';
-    final headline = widget.producers ? 'Битмейкеры' : 'Исполнители';
-    final subtitle = widget.producers
-        ? 'по прослушиваниям'
-        : 'по прослушиваниям';
-    final emptyLabel = widget.producers ? 'Нет продюсеров' : 'Нет артистов';
-    final searchHint =
-        widget.producers ? 'Поиск продюсера' : 'Поиск артиста';
-    final emptyIcon =
-        widget.producers ? Icons.headphones_rounded : Icons.person_rounded;
 
     if (library.isEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _PeopleHeroHeader(
-            eyebrow: eyebrow,
-            headline: headline,
-            subtitle: 'Сканируйте папку music',
-            accent: _accent,
-            refreshing: _refreshing,
-            onRefresh: null,
-          ),
-          Expanded(
-            child: _PeopleEmptyState(
-              icon: emptyIcon,
-              title: 'Коллекция пуста',
-              body:
-                  'Сканируйте папку music в Настройках — список появится после импорта.',
-              accent: _accent,
-            ),
-          ),
-        ],
+      return const Center(
+        child: Text('Нет треков. Сканируйте папку music в Настройках.'),
       );
     }
 
-    final rows = _sortedRows(artists, library);
-    final searching = _query.trim().isNotEmpty;
-    final top = !searching && rows.isNotEmpty ? rows.first : null;
-    final gridRows = top == null ? rows : rows.skip(1).toList();
+    final rows = _loadingCounts ? const <_ArtistRow>[] : _ensureRows(library);
+    final peopleWord = _isProducers ? 'продюсеров' : 'артистов';
+    final countLabel = _loadingCounts
+        ? 'Считаем…'
+        : '${_number.format(rows.length)} $peopleWord';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _PeopleHeroHeader(
-          eyebrow: eyebrow,
-          headline: headline,
-          subtitle: rows.isEmpty
-              ? subtitle
-              : '${rows.length} · $subtitle',
-          accent: _accent,
-          refreshing: _refreshing,
-          onRefresh: _refreshing ? null : _loadPlayCounts,
-        ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-          child: _PeopleSearchField(
-            controller: _searchController,
-            hint: searchHint,
-            accent: _accent,
-            query: _query,
-            onChanged: (v) => setState(() => _query = v),
-            onClear: () {
-              _searchController.clear();
-              setState(() => _query = '');
-            },
+          padding: const EdgeInsets.fromLTRB(16, 6, 8, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      child: Text.rich(
+                        key: ValueKey('$_mode-$countLabel'),
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: _isProducers ? 'Продюсеры' : 'Артисты',
+                              style: GoogleFonts.syne(
+                                color: AppTheme.paper,
+                                fontSize: 24,
+                                fontWeight: FontWeight.w800,
+                                height: 1.1,
+                                letterSpacing: -0.4,
+                              ),
+                            ),
+                            TextSpan(
+                              text: '  $countLabel',
+                              style: GoogleFonts.figtree(
+                                color: AppTheme.paperMuted,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                height: 1.1,
+                              ),
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _refreshing ? null : _loadPlayCounts,
+                    tooltip: 'Обновить',
+                    visualDensity: VisualDensity.compact,
+                    style: IconButton.styleFrom(
+                      foregroundColor: AppTheme.paperMuted,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: _refreshing
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: AppTheme.lime,
+                            ),
+                          )
+                        : const Icon(Icons.refresh_rounded, size: 22),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              PillSegmented<_PeopleMode>(
+                expand: true,
+                selected: _mode,
+                onChanged: _setMode,
+                segments: const [
+                  PillSegment(
+                    value: _PeopleMode.artists,
+                    label: 'Артисты',
+                  ),
+                  PillSegment(
+                    value: _PeopleMode.producers,
+                    label: 'Продюсеры',
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _SearchField(
+                controller: _searchController,
+                query: _query,
+                hint: _isProducers ? 'Поиск продюсера' : 'Поиск артиста',
+                onChanged: (v) => setState(() {
+                  _query = v;
+                  _rowsCacheKey = null;
+                }),
+                onClear: () {
+                  _searchController.clear();
+                  setState(() {
+                    _query = '';
+                    _rowsCacheKey = null;
+                  });
+                },
+              ),
+              const SizedBox(height: 8),
+              _ArtistSortSwitcher(
+                expand: true,
+                selected: _sort,
+                onChanged: (value) => setState(() {
+                  _sort = value;
+                  _rowsCacheKey = null;
+                }),
+              ),
+              const SizedBox(height: 8),
+            ],
           ),
         ),
         Expanded(
           child: _loadingCounts
+              ? const Center(child: CircularProgressIndicator())
+              : rows.isEmpty
               ? Center(
-                  child: CircularProgressIndicator(
-                    color: _accent,
-                    strokeWidth: 2.4,
+                  child: Text(
+                    _query.trim().isEmpty
+                        ? (_isProducers ? 'Нет продюсеров' : 'Нет артистов')
+                        : 'Ничего не найдено',
+                    style: GoogleFonts.figtree(
+                      color: AppTheme.paperMuted,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 )
-              : rows.isEmpty
-                  ? _PeopleEmptyState(
-                      icon: emptyIcon,
-                      title: searching ? 'Ничего не найдено' : emptyLabel,
-                      body: searching
-                          ? 'Попробуйте другое имя или очистите поиск.'
-                          : 'Добавьте треки с метаданными — карточки появятся здесь.',
-                      accent: _accent,
-                    )
-                  : CustomScrollView(
-                      slivers: [
-                        if (top != null)
-                          SliverToBoxAdapter(
-                            child: _PeopleCrownCard(
-                              row: top,
-                              photoPath: library.artistPhotoPath(top.name) ??
-                                  top.coverFromTracks(),
-                              tracksLabel: _number.format(top.trackCount),
-                              playsLabel: _number.format(top.playCount),
-                              accent: _accent,
-                              producers: widget.producers,
-                              onTap: () => _openDetail(top),
-                            ),
+              : GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 28),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: 0.58,
+                  ),
+                  itemCount: rows.length,
+                  itemBuilder: (context, index) {
+                    final row = rows[index];
+                    return _ArtistTile(
+                      index: index + 1,
+                      row: row,
+                      photoPath:
+                          library.artistPhotoPath(row.name) ?? row.coverPath,
+                      highlight:
+                          _sort == _ArtistSort.plays &&
+                          row.rank > 0 &&
+                          row.rank <= 3,
+                      tracked: !_isProducers &&
+                          _trackedNames.contains(
+                            WatchlistStore.normalizeName(row.name),
                           ),
-                        if (gridRows.isNotEmpty)
-                          SliverPadding(
-                            padding: EdgeInsets.fromLTRB(
-                              16,
-                              top == null ? 4 : 8,
-                              16,
-                              28,
-                            ),
-                            sliver: SliverLayoutBuilder(
-                              builder: (context, constraints) {
-                                final count =
-                                    _crossAxisCount(constraints.crossAxisExtent);
-                                return SliverGrid(
-                                  gridDelegate:
-                                      SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: count,
-                                    crossAxisSpacing: 12,
-                                    mainAxisSpacing: 16,
-                                    childAspectRatio: 0.68,
-                                  ),
-                                  delegate: SliverChildBuilderDelegate(
-                                    (context, index) {
-                                      final row = gridRows[index];
-                                      final photo =
-                                          library.artistPhotoPath(row.name) ??
-                                              row.coverFromTracks();
-                                      return _ArtistGridTile(
-                                        row: row,
-                                        photoPath: photo,
-                                        tracksLabel:
-                                            _number.format(row.trackCount),
-                                        playsLabel:
-                                            _number.format(row.playCount),
-                                        accent: _accent,
-                                        icon: emptyIcon,
-                                        onTap: () => _openDetail(row),
-                                      );
-                                    },
-                                    childCount: gridRows.length,
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                      ],
-                    ),
+                      tracksLabel:
+                          '${_number.format(row.trackCount)} ${_trackWord(row.trackCount)}',
+                      playsLabel:
+                          '${_number.format(row.playCount)} ${_listenWord(row.playCount)}',
+                      onTap: () => _openArtist(row),
+                    );
+                  },
+                ),
         ),
       ],
     );
   }
+
+  String _trackWord(int n) {
+    final mod10 = n % 10;
+    final mod100 = n % 100;
+    if (mod10 == 1 && mod100 != 11) return 'трек';
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+      return 'трека';
+    }
+    return 'треков';
+  }
+
+  String _listenWord(int n) {
+    final mod10 = n % 10;
+    final mod100 = n % 100;
+    if (mod10 == 1 && mod100 != 11) return 'прослушивание';
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+      return 'прослушивания';
+    }
+    return 'прослушиваний';
+  }
 }
 
-class _PeopleHeroHeader extends StatelessWidget {
-  const _PeopleHeroHeader({
-    required this.eyebrow,
-    required this.headline,
-    required this.subtitle,
-    required this.accent,
-    required this.refreshing,
-    required this.onRefresh,
+class _ArtistSortSwitcher extends StatelessWidget {
+  const _ArtistSortSwitcher({
+    required this.selected,
+    required this.onChanged,
+    this.expand = false,
   });
 
-  final String eyebrow;
-  final String headline;
-  final String subtitle;
-  final Color accent;
-  final bool refreshing;
-  final VoidCallback? onRefresh;
+  final _ArtistSort selected;
+  final ValueChanged<_ArtistSort> onChanged;
+  final bool expand;
+
+  static const _accent = AppTheme.lime;
 
   @override
   Widget build(BuildContext context) {
-    final canPop = Navigator.of(context).canPop();
-    return Padding(
-      padding: EdgeInsets.fromLTRB(canPop ? 4 : 20, 10, 12, 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          if (canPop)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 28),
-              child: IconButton(
-                tooltip: 'Назад',
-                onPressed: () => Navigator.of(context).maybePop(),
-                icon: const Icon(
-                  Icons.arrow_back_rounded,
-                  color: AppTheme.paper,
-                ),
-              ),
-            ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  eyebrow,
-                  style: GoogleFonts.syne(
-                    color: accent.withValues(alpha: 0.9),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 3.2,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppTheme.inkLift.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: AppTheme.paper.withValues(alpha: 0.08)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: Row(
+          mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+          children: [
+            for (final option in _sortOptions)
+              if (expand)
+                Expanded(
+                  child: _SortSegmentButton(
+                    option: option,
+                    selected: option.value == selected,
+                    expanded: true,
+                    onTap: () {
+                      if (option.value != selected) onChanged(option.value);
+                    },
                   ),
+                )
+              else
+                _SortSegmentButton(
+                  option: option,
+                  selected: option.value == selected,
+                  onTap: () {
+                    if (option.value != selected) onChanged(option.value);
+                  },
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  headline,
-                  style: GoogleFonts.syne(
-                    color: AppTheme.paper,
-                    fontSize: 32,
-                    fontWeight: FontWeight.w800,
-                    height: 1.05,
-                  ),
-                ),
-                Text(
-                  subtitle,
-                  style: GoogleFonts.figtree(
-                    color: AppTheme.paperMuted,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (onRefresh != null || refreshing)
-            IconButton(
-              onPressed: onRefresh,
-              tooltip: 'Обновить',
-              style: IconButton.styleFrom(
-                foregroundColor: AppTheme.paperMuted,
-                backgroundColor: Colors.white.withValues(alpha: 0.04),
-              ),
-              icon: refreshing
-                  ? SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: accent,
-                      ),
-                    )
-                  : const Icon(Icons.refresh_rounded),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
-class _PeopleSearchField extends StatelessWidget {
-  const _PeopleSearchField({
+class _SortSegmentButton extends StatelessWidget {
+  const _SortSegmentButton({
+    required this.option,
+    required this.selected,
+    required this.onTap,
+    this.expanded = false,
+  });
+
+  final _SortOption option;
+  final bool selected;
+  final VoidCallback onTap;
+  final bool expanded;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        mouseCursor: SystemMouseCursors.click,
+        borderRadius: BorderRadius.circular(999),
+        splashColor: Colors.black.withValues(alpha: 0.08),
+        highlightColor: Colors.black.withValues(alpha: 0.04),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: expanded ? Alignment.center : null,
+          padding: EdgeInsets.symmetric(
+            horizontal: expanded ? 4 : 12,
+            vertical: expanded ? 7 : 7,
+          ),
+          decoration: BoxDecoration(
+            color: selected ? _ArtistSortSwitcher._accent : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                option.icon,
+                size: expanded ? 13 : 15,
+                color: selected ? AppTheme.ink : AppTheme.paperMuted,
+              ),
+              SizedBox(width: expanded ? 4 : 7),
+              Flexible(
+                child: AnimatedDefaultTextStyle(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  style: GoogleFonts.figtree(
+                    fontSize: expanded ? 11.5 : 13,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                    letterSpacing: -0.1,
+                    height: 1.15,
+                    color: selected ? AppTheme.ink : AppTheme.paperMuted,
+                  ),
+                  child: Text(
+                    option.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchField extends StatelessWidget {
+  const _SearchField({
     required this.controller,
-    required this.hint,
-    required this.accent,
     required this.query,
     required this.onChanged,
     required this.onClear,
+    this.hint = 'Поиск артиста',
   });
 
   final TextEditingController controller;
-  final String hint;
-  final Color accent;
   final String query;
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
+  final String hint;
 
   @override
   Widget build(BuildContext context) {
@@ -453,11 +616,17 @@ class _PeopleSearchField extends StatelessWidget {
         fontSize: 15,
         fontWeight: FontWeight.w500,
       ),
-      cursorColor: accent,
+      cursorColor: AppTheme.lime,
       decoration: InputDecoration(
         hintText: hint,
-        hintStyle: GoogleFonts.figtree(color: AppTheme.paperMuted),
-        prefixIcon: Icon(Icons.search_rounded, color: accent.withValues(alpha: 0.75)),
+        hintStyle: GoogleFonts.figtree(
+          color: AppTheme.paperMuted.withValues(alpha: 0.85),
+          fontWeight: FontWeight.w500,
+        ),
+        prefixIcon: Icon(
+          Icons.search_rounded,
+          color: AppTheme.paperMuted.withValues(alpha: 0.9),
+        ),
         suffixIcon: query.isEmpty
             ? null
             : IconButton(
@@ -468,69 +637,233 @@ class _PeopleSearchField extends StatelessWidget {
                 ),
               ),
         filled: true,
-        fillColor: Colors.white.withValues(alpha: 0.05),
+        fillColor: AppTheme.inkLift.withValues(alpha: 0.88),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(999),
+          borderSide: BorderSide(color: AppTheme.paper.withValues(alpha: 0.08)),
+        ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(
-            color: Colors.white.withValues(alpha: 0.06),
-          ),
+          borderRadius: BorderRadius.circular(999),
+          borderSide: BorderSide(color: AppTheme.paper.withValues(alpha: 0.08)),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(color: accent.withValues(alpha: 0.45)),
+          borderRadius: BorderRadius.circular(999),
+          borderSide: BorderSide(color: AppTheme.lime.withValues(alpha: 0.5)),
         ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide.none,
-        ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 8,
-          vertical: 12,
-        ),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
       ),
     );
   }
 }
 
-class _PeopleEmptyState extends StatelessWidget {
-  const _PeopleEmptyState({
-    required this.icon,
-    required this.title,
-    required this.body,
-    required this.accent,
+class _ArtistTile extends StatefulWidget {
+  const _ArtistTile({
+    required this.index,
+    required this.row,
+    required this.photoPath,
+    required this.highlight,
+    required this.tracked,
+    required this.tracksLabel,
+    required this.playsLabel,
+    required this.onTap,
   });
 
-  final IconData icon;
-  final String title;
-  final String body;
-  final Color accent;
+  final int index;
+  final _ArtistRow row;
+  final String? photoPath;
+  final bool highlight;
+  final bool tracked;
+  final String tracksLabel;
+  final String playsLabel;
+  final VoidCallback onTap;
+
+  @override
+  State<_ArtistTile> createState() => _ArtistTileState();
+}
+
+class _ArtistTileState extends State<_ArtistTile> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 36),
+    final row = widget.row;
+    final accent = widget.highlight ? AppTheme.lime : AppTheme.mossBright;
+    final indexLabel = widget.index.toString().padLeft(2, '0');
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: widget.onTap,
         child: Column(
-          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(icon, size: 48, color: accent.withValues(alpha: 0.45)),
-            const SizedBox(height: 16),
-            Text(
-              title,
-              style: GoogleFonts.syne(
-                color: AppTheme.paper,
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              body,
-              textAlign: TextAlign.center,
-              style: GoogleFonts.figtree(
-                color: AppTheme.paperMuted,
-                fontSize: 14,
-                height: 1.4,
+            Expanded(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                transform: Matrix4.translationValues(0, _hovered ? -3 : 0, 0),
+                transformAlignment: Alignment.center,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: _hovered
+                        ? accent.withValues(alpha: 0.4)
+                        : Colors.transparent,
+                    width: 1.5,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(
+                        alpha: _hovered ? 0.35 : 0.18,
+                      ),
+                      blurRadius: _hovered ? 22 : 12,
+                      offset: Offset(0, _hovered ? 10 : 6),
+                    ),
+                    if (_hovered)
+                      BoxShadow(
+                        color: accent.withValues(alpha: 0.14),
+                        blurRadius: 18,
+                        offset: const Offset(0, 8),
+                      ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14.5),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      const ColoredBox(color: AppTheme.inkLift),
+                      _ArtistPhoto(path: widget.photoPath),
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0x330C1210),
+                              Color(0x000C1210),
+                              Color(0xB30C1210),
+                              Color(0xF20C1210),
+                            ],
+                            stops: [0, 0.35, 0.72, 1],
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 8,
+                        left: 8,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.38),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: widget.highlight
+                                  ? accent.withValues(alpha: 0.55)
+                                  : AppTheme.paper.withValues(alpha: 0.12),
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            child: Text(
+                              indexLabel,
+                              style: GoogleFonts.figtree(
+                                color: widget.highlight
+                                    ? accent
+                                    : AppTheme.paper.withValues(alpha: 0.9),
+                                fontWeight: FontWeight.w800,
+                                fontSize: 10,
+                                letterSpacing: 0.5,
+                                height: 1,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (widget.tracked)
+                        Positioned(
+                          top: 8,
+                          right: 8,
+                          child: Tooltip(
+                            message: 'Отслеживается в Новинках',
+                            waitDuration: const Duration(milliseconds: 280),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.45),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: AppTheme.lime.withValues(alpha: 0.55),
+                                ),
+                              ),
+                              child: const Padding(
+                                padding: EdgeInsets.all(5),
+                                child: Icon(
+                                  Icons.notifications_active_rounded,
+                                  size: 13,
+                                  color: AppTheme.lime,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      Positioned(
+                        left: 9,
+                        right: 9,
+                        bottom: 10,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    row.name,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.syne(
+                                      color: AppTheme.paper,
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13,
+                                      height: 1.1,
+                                      letterSpacing: -0.35,
+                                    ),
+                                  ),
+                                ),
+                                if (row.allVerified) ...[
+                                  const SizedBox(width: 4),
+                                  const VerifiedBadge(verified: true, size: 12),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${widget.tracksLabel}  ·  ${widget.playsLabel}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.figtree(
+                                color: widget.highlight
+                                    ? accent.withValues(alpha: 0.92)
+                                    : AppTheme.paper.withValues(alpha: 0.72),
+                                fontWeight: FontWeight.w600,
+                                fontSize: 10,
+                                height: 1.15,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ],
@@ -540,390 +873,34 @@ class _PeopleEmptyState extends StatelessWidget {
   }
 }
 
-class _PeopleCrownCard extends StatelessWidget {
-  const _PeopleCrownCard({
-    required this.row,
-    required this.photoPath,
-    required this.tracksLabel,
-    required this.playsLabel,
-    required this.accent,
-    required this.producers,
-    required this.onTap,
-  });
+class _ArtistPhoto extends StatelessWidget {
+  const _ArtistPhoto({required this.path});
 
-  final _ArtistRow row;
-  final String? photoPath;
-  final String tracksLabel;
-  final String playsLabel;
-  final Color accent;
-  final bool producers;
-  final VoidCallback onTap;
+  final String? path;
 
   @override
   Widget build(BuildContext context) {
-    Widget avatar = Icon(
-      producers ? Icons.headphones_rounded : Icons.person_rounded,
-      color: AppTheme.paperMuted.withValues(alpha: 0.7),
-      size: 48,
-    );
-    final path = photoPath;
-    if (path != null) {
-      avatar = fileCover(
-        context,
-        path,
-        logicalSize: 360,
-        filterQuality: FilterQuality.high,
-        errorBuilder: (_, _, _) => Icon(
-          producers ? Icons.headphones_rounded : Icons.person_rounded,
-          color: AppTheme.paperMuted.withValues(alpha: 0.7),
-          size: 48,
+    final photo = path;
+    if (photo == null) {
+      return Center(
+        child: Icon(
+          Icons.person_rounded,
+          size: 52,
+          color: AppTheme.paperMuted.withValues(alpha: 0.45),
         ),
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(22),
-          child: Ink(
-            height: 148,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: accent.withValues(alpha: 0.28)),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  producers
-                      ? const Color(0xFF1A2A18)
-                      : const Color(0xFF182430),
-                  AppTheme.inkLift,
-                  const Color(0xFF121816),
-                ],
-              ),
-            ),
-            child: Stack(
-              children: [
-                Positioned(
-                  right: -24,
-                  top: -36,
-                  child: IgnorePointer(
-                    child: Container(
-                      width: 150,
-                      height: 150,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: accent.withValues(alpha: 0.1),
-                      ),
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
-                  child: Row(
-                    children: [
-                      Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          Container(
-                            width: 112,
-                            height: 112,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: _kPodiumGold.withValues(alpha: 0.55),
-                                width: 2,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: _kPodiumGold.withValues(alpha: 0.2),
-                                  blurRadius: 16,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                            ),
-                            child: ClipOval(child: avatar),
-                          ),
-                          Positioned(
-                            left: -4,
-                            top: -4,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: _kPodiumGold,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                '#1',
-                                style: GoogleFonts.syne(
-                                  color: const Color(0xFF1A1408),
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              'ЛИДЕР',
-                              style: GoogleFonts.syne(
-                                color: accent,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 1.6,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              row.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: GoogleFonts.syne(
-                                color: AppTheme.paper,
-                                fontSize: 20,
-                                fontWeight: FontWeight.w700,
-                                height: 1.15,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Row(
-                              children: [
-                                _StatChip(
-                                  icon: Icons.music_note_rounded,
-                                  label: tracksLabel,
-                                ),
-                                const SizedBox(width: 8),
-                                _StatChip(
-                                  icon: Icons.headphones_rounded,
-                                  label: playsLabel,
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        color: accent.withValues(alpha: 0.7),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StatChip extends StatelessWidget {
-  const _StatChip({required this.icon, required this.label});
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 13, color: AppTheme.paperMuted),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: GoogleFonts.figtree(
-              color: AppTheme.paperMuted,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ArtistGridTile extends StatelessWidget {
-  const _ArtistGridTile({
-    required this.row,
-    required this.photoPath,
-    required this.tracksLabel,
-    required this.playsLabel,
-    required this.onTap,
-    required this.accent,
-    this.icon = Icons.person_rounded,
-  });
-
-  final _ArtistRow row;
-  final String? photoPath;
-  final String tracksLabel;
-  final String playsLabel;
-  final VoidCallback onTap;
-  final Color accent;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget avatar = Icon(
-      icon,
-      color: AppTheme.paperMuted.withValues(alpha: 0.7),
-      size: 36,
-    );
-    final path = photoPath;
-    if (path != null) {
-      avatar = fileCover(
-        context,
-        path,
-        // Decode a bit above the largest tile size so wide windows / high-DPI
-        // displays never upscale the portrait; the cache caps this at 640px.
-        logicalSize: 360,
-        filterQuality: FilterQuality.high,
-        errorBuilder: (_, _, _) => Icon(
-          icon,
-          color: AppTheme.paperMuted.withValues(alpha: 0.7),
-          size: 36,
-        ),
-      );
-    }
-
-    final podium = _podiumColor(row.rank);
-    final ring = podium ?? accent.withValues(alpha: 0.22);
-
-    final metaStyle = GoogleFonts.figtree(
-      color: AppTheme.paperMuted,
-      fontWeight: FontWeight.w600,
-      fontSize: 11,
-      height: 1,
-    );
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        mouseCursor: SystemMouseCursors.click,
-        borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: Column(
-            children: [
-              Expanded(
-                child: Center(
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: AppTheme.inkLift,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: ring,
-                              width: podium != null ? 2.2 : 1.2,
-                            ),
-                          ),
-                          child: ClipOval(child: avatar),
-                        ),
-                        if (row.rank > 0)
-                          Positioned(
-                            right: -2,
-                            bottom: -2,
-                            child: Container(
-                              constraints: const BoxConstraints(minWidth: 26),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: podium ?? AppTheme.inkLift,
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: AppTheme.ink,
-                                  width: 1.5,
-                                ),
-                              ),
-                              child: Text(
-                                '${row.rank}',
-                                textAlign: TextAlign.center,
-                                style: GoogleFonts.syne(
-                                  color: podium != null
-                                      ? const Color(0xFF1A1408)
-                                      : AppTheme.paper,
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                row.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: GoogleFonts.figtree(
-                  color: AppTheme.paper,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13,
-                  height: 1.2,
-                ),
-              ),
-              const SizedBox(height: 5),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(tracksLabel, style: metaStyle),
-                    const SizedBox(width: 3),
-                    Icon(
-                      Icons.music_note_rounded,
-                      size: 12,
-                      color: AppTheme.paperMuted.withValues(alpha: 0.9),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 5),
-                      child: Text('–', style: metaStyle),
-                    ),
-                    Text(playsLabel, style: metaStyle),
-                    const SizedBox(width: 3),
-                    Icon(
-                      Icons.headphones_rounded,
-                      size: 12,
-                      color: accent.withValues(alpha: 0.75),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+    return fileCover(
+      context,
+      photo,
+      logicalSize: 360,
+      filterQuality: FilterQuality.high,
+      errorBuilder: (_, _, _) => Center(
+        child: Icon(
+          Icons.person_rounded,
+          size: 52,
+          color: AppTheme.paperMuted.withValues(alpha: 0.45),
         ),
       ),
     );
