@@ -6,8 +6,10 @@ import 'package:uuid/uuid.dart';
 import '../data/database.dart';
 import '../data/track_key.dart';
 import '../models/track.dart';
+import '../new_releases/watchlist_store.dart';
 import '../services/library_service.dart';
 import '../services/settings_service.dart';
+import 'cloud_artist_links_sync.dart';
 import 'cloud_auth_session.dart';
 import 'cloud_playlist_sync.dart';
 import 'sync_engine.dart';
@@ -54,6 +56,12 @@ class SyncService extends ChangeNotifier {
   void markCloudPlaylistDirty() {
     _cloudDirty = true;
     unawaited(CloudPlaylistSync.markDirty(_db));
+    _scheduleAutoSync();
+  }
+
+  /// Call after local artist-link / tracked edits so devices pick them up.
+  void markArtistLinksDirty() {
+    if (!_settings.syncArtistLinks) return;
     _scheduleAutoSync();
   }
 
@@ -215,6 +223,26 @@ class SyncService extends ChangeNotifier {
         _cloudDirty = false;
       }
 
+      var linksNote = '';
+      if (library != null && _settings.syncArtistLinks) {
+        final linksSync = CloudArtistLinksSync(
+          store: WatchlistStore.inDataDir(library.paths.dataDir),
+        );
+        final linksResult = await linksSync.run(
+          cloud,
+          onProgress: (msg) {
+            _message = msg;
+            notifyListeners();
+          },
+        );
+        if (linksResult.uploaded || linksResult.localChanged) {
+          linksNote =
+              ', ссылки ${linksResult.localChanged ? '↓' : ''}'
+              '${linksResult.uploaded ? '↑' : ''}'
+              '${linksResult.mergedCount}';
+        }
+      }
+
       _lastSyncAt = DateTime.now();
       await _db.setSyncMeta(
         'last_sync_at',
@@ -231,7 +259,7 @@ class SyncService extends ChangeNotifier {
           'Готово: ↑${result.uploaded} ↓${result.downloaded} '
           'применено ${result.applied}'
           '${result.countsMerged > 0 ? ', счётчики +${result.countsMerged}' : ''}'
-          '$cloudPart';
+          '$cloudPart$linksNote';
     } catch (e) {
       _message = 'Ошибка синка: $e';
     } finally {

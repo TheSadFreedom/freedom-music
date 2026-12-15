@@ -5,16 +5,24 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../data/track_key.dart';
 import '../models/artist_release.dart';
 import '../models/track.dart';
+import '../new_releases/artist_links_dialog.dart';
+import '../new_releases/models.dart';
+import '../new_releases/network_util.dart';
+import '../new_releases/release_fetch.dart';
+import '../new_releases/source_icons.dart';
+import '../new_releases/watchlist_store.dart';
+import '../services/action_log.dart';
 import '../services/library_service.dart';
 import '../services/player_service.dart';
+import '../sync/sync_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/image_pick.dart';
 import '../utils/playlist_actions.dart';
-import '../widgets/ambient_backdrop.dart';
 import '../widgets/app_bottom_sheet.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/listen_actions.dart';
@@ -22,12 +30,11 @@ import '../widgets/playing_track.dart';
 import '../widgets/track_cover_play.dart';
 import '../widgets/track_overflow_menu.dart';
 import '../widgets/track_meta_links.dart';
+import '../widgets/verified_badge.dart';
 import 'release_detail_screen.dart';
 import 'release_metadata_editor_screen.dart';
 
-const _kYellow = Color(0xFFFFDB4D);
-
-/// Yandex Music–inspired artist page.
+/// Artist / producer detail page.
 class ArtistDetailScreen extends StatefulWidget {
   const ArtistDetailScreen({
     super.key,
@@ -51,6 +58,173 @@ class ArtistDetailScreen extends StatefulWidget {
 }
 
 class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
+  WatchlistStore? _watchStore;
+  List<WatchedArtist> _watchlist = const [];
+  WatchedArtist? _watchEntry;
+  bool _watchBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.byProducer) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadWatchEntry();
+      });
+    }
+  }
+
+  Future<void> _loadWatchEntry() async {
+    try {
+      final paths = context.read<LibraryService>().paths;
+      final store = WatchlistStore.inDataDir(paths.dataDir);
+      final list = await store.load();
+      if (!mounted) return;
+      setState(() {
+        _watchStore = store;
+        _watchlist = list;
+        _watchEntry = WatchlistStore.findByName(list, widget.artist);
+      });
+    } catch (_) {
+      // Watchlist is optional for the detail page.
+    }
+  }
+
+  Future<void> _persistWatchlist(List<WatchedArtist> next) async {
+    final store = _watchStore;
+    if (store == null) return;
+    await store.save(next);
+    if (!mounted) return;
+    context.read<SyncService>().markArtistLinksDirty();
+    setState(() {
+      _watchlist = next;
+      _watchEntry = WatchlistStore.findByName(next, widget.artist);
+    });
+  }
+
+  Future<void> _editLinks() async {
+    final current = _watchEntry;
+    final draft = await showArtistLinksDialog(
+      context,
+      title: 'Редактировать ссылки',
+      yandexUrl: current?.yandexUrl,
+      spotifyUrl: current?.spotifyUrl,
+      youtubeMusicUrl: current?.youtubeMusicUrl,
+    );
+    if (draft == null || !mounted) return;
+
+    final base =
+        current ??
+        WatchedArtist.linksOnly(name: widget.artist, tracked: false);
+    final updated = base.copyWith(
+      name: widget.artist,
+      yandexUrl: draft.yandexUrl.isEmpty ? null : draft.yandexUrl,
+      clearYandexUrl: draft.yandexUrl.isEmpty,
+      spotifyUrl: draft.spotifyUrl.isEmpty ? null : draft.spotifyUrl,
+      clearSpotifyUrl: draft.spotifyUrl.isEmpty,
+      youtubeMusicUrl:
+          draft.youtubeMusicUrl.isEmpty ? null : draft.youtubeMusicUrl,
+      clearYoutubeMusicUrl: draft.youtubeMusicUrl.isEmpty,
+      linksUpdatedAtMs: DateTime.now().toUtc().millisecondsSinceEpoch,
+    );
+    final next = WatchlistStore.upsert(_watchlist, updated);
+    await _persistWatchlist(next);
+    ActionLog.record(
+      'artist.links.save',
+      subject: 'artist=${widget.artist}',
+      detail:
+          'ym=${updated.yandexUrl != null} sp=${updated.spotifyUrl != null} '
+          'ytm=${updated.youtubeMusicUrl != null}',
+    );
+  }
+
+  Future<void> _setTracked(bool tracked) async {
+    if (_watchBusy) return;
+    var entry = _watchEntry;
+    if (tracked) {
+      if (entry == null || !entry.hasAnyLink) {
+        await _editLinks();
+        entry = _watchEntry;
+        if (entry == null || !entry.hasAnyLink) return;
+      }
+      var current = entry;
+      setState(() => _watchBusy = true);
+      try {
+        final fetch = ReleaseFetch();
+        try {
+          final release = await fetch.fetchNewest(
+            yandexUrl: current.yandexUrl,
+            spotifyUrl: current.spotifyUrl,
+            youtubeMusicUrl: current.youtubeMusicUrl,
+          );
+          final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+          current = current.copyWith(
+            tracked: true,
+            linksUpdatedAtMs: now,
+            source: release.source,
+            releaseTitle: release.title,
+            releaseType: release.typeLabel,
+            releaseDate: release.dateLabel,
+            releaseDateMs: release.releaseDateMs,
+            coverUrl: release.coverUrl,
+            fetchedAtMs: DateTime.now().millisecondsSinceEpoch,
+            releaseUrl: release.releaseUrl,
+            youtubeMusicUrl:
+                release.source == ReleaseSource.youtubeMusic
+                ? release.artistUrl
+                : null,
+          );
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(formatReleaseError(e))),
+            );
+          }
+          current = current.copyWith(
+            tracked: true,
+            linksUpdatedAtMs: DateTime.now().toUtc().millisecondsSinceEpoch,
+          );
+        } finally {
+          fetch.close();
+        }
+        await _persistWatchlist(WatchlistStore.upsert(_watchlist, current));
+        ActionLog.record(
+          'artist.track.on',
+          subject: 'artist=${widget.artist}',
+        );
+      } finally {
+        if (mounted) setState(() => _watchBusy = false);
+      }
+      return;
+    }
+
+    if (entry == null) return;
+    final updated = entry.copyWith(
+      tracked: false,
+      linksUpdatedAtMs: DateTime.now().toUtc().millisecondsSinceEpoch,
+    );
+    await _persistWatchlist(WatchlistStore.upsert(_watchlist, updated));
+    ActionLog.record('artist.track.off', subject: 'artist=${widget.artist}');
+  }
+
+  Future<void> _openWatchLink(String? url) async {
+    final raw = url?.trim() ?? '';
+    if (raw.isEmpty) return;
+    try {
+      final uri = Uri.parse(raw);
+      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!ok && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось открыть ссылку')),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось открыть ссылку: $e')),
+      );
+    }
+  }
+
   List<Track> _liveTracks(LibraryService library) {
     final want = widget.artist.toLowerCase();
     final live = library.catalogTracks
@@ -61,8 +235,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
                       library.producerCardName(name).toLowerCase() == want,
                 )
               : t.artists.any(
-                  (name) =>
-                      library.artistCardName(name).toLowerCase() == want,
+                  (name) => library.artistCardName(name).toLowerCase() == want,
                 ),
         )
         .toList(growable: false);
@@ -132,13 +305,14 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
   }
 
   List<Track> _popularOf(List<Track> tracks) {
-    return List<Track>.from(tracks)
-      ..sort((a, b) {
-        final ca = widget.trackPlayCounts[a.trackKey] ?? 0;
-        final cb = widget.trackPlayCounts[b.trackKey] ?? 0;
-        if (cb != ca) return cb.compareTo(ca);
-        return a.displayTitle.toLowerCase().compareTo(b.displayTitle.toLowerCase());
-      });
+    return List<Track>.from(tracks)..sort((a, b) {
+      final ca = widget.trackPlayCounts[a.trackKey] ?? 0;
+      final cb = widget.trackPlayCounts[b.trackKey] ?? 0;
+      if (cb != ca) return cb.compareTo(ca);
+      return a.displayTitle.toLowerCase().compareTo(
+        b.displayTitle.toLowerCase(),
+      );
+    });
   }
 
   String? _resolvePhoto(LibraryService library, List<Track> popular) {
@@ -154,13 +328,14 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
   Future<void> _mergePerson(BuildContext context) async {
     final library = context.read<LibraryService>();
     final producers = widget.byProducer;
-    final grouped =
-        producers ? library.tracksByProducer() : library.tracksByArtist();
-    final others = grouped
-        .keys
-        .where((n) => n.toLowerCase() != widget.artist.toLowerCase())
-        .toList()
-      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final grouped = producers
+        ? library.tracksByProducer()
+        : library.tracksByArtist();
+    final others =
+        grouped.keys
+            .where((n) => n.toLowerCase() != widget.artist.toLowerCase())
+            .toList()
+          ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     if (others.isEmpty) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -178,28 +353,25 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
       return;
     }
 
-    final selected = await showAppBottomSheet<String>(
+    final selected = await showModalBottomSheet<String>(
       context: context,
-      title: producers ? 'Объединить продюсеров' : 'Объединить артистов',
-      scrollControlled: true,
-      body: (sheetCtx) => SizedBox(
-        height: MediaQuery.sizeOf(sheetCtx).height * 0.62,
-        child: _MergeArtistSheet(
-          currentArtist: widget.artist,
-          candidates: others,
-          producers: producers,
-          sheetContext: sheetCtx,
-        ),
+      isScrollControlled: true,
+      backgroundColor: AppTheme.inkLift,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => _MergeArtistSheet(
+        currentArtist: widget.artist,
+        candidates: others,
+        producers: producers,
       ),
     );
     if (selected == null || !context.mounted) return;
 
     final confirmed = await showDialog<bool>(
       context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.62),
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A2220),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        backgroundColor: AppTheme.inkLift,
         title: Text(
           producers ? 'Объединить продюсеров?' : 'Объединить артистов?',
           style: GoogleFonts.syne(
@@ -211,10 +383,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
           '«$selected» попадёт на карточку «${widget.artist}». '
           'В треках останется исходное имя. '
           'Поиск найдёт и старое, и новое название.',
-          style: GoogleFonts.figtree(
-            color: AppTheme.paperMuted,
-            height: 1.45,
-          ),
+          style: GoogleFonts.figtree(color: AppTheme.paperMuted, height: 1.45),
         ),
         actions: [
           TextButton(
@@ -229,7 +398,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
             child: Text(
               'Объединить',
               style: GoogleFonts.figtree(
-                color: _kYellow,
+                color: AppTheme.lime,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -246,8 +415,9 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
     }
     if (!context.mounted) return;
 
-    final byArtist =
-        producers ? library.tracksByProducer() : library.tracksByArtist();
+    final byArtist = producers
+        ? library.tracksByProducer()
+        : library.tracksByArtist();
     var tracks = <Track>[];
     for (final e in byArtist.entries) {
       if (e.key.toLowerCase() == widget.artist.toLowerCase()) {
@@ -284,15 +454,15 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
       buildChildren: (sheetCtx) => [
         SheetRow(
           title: 'С устройства',
-          subtitle: 'Галерея или файлы',
+          subtitle: 'Файл с диска',
           leadingIcon: Icons.photo_library_outlined,
-          onTap: () => popAppSheet(sheetCtx, 'device'),
+          onTap: () => Navigator.pop(sheetCtx, 'device'),
         ),
         SheetRow(
           title: 'По ссылке',
           subtitle: 'Скачать изображение из интернета',
           leadingIcon: Icons.link_rounded,
-          onTap: () => popAppSheet(sheetCtx, 'url'),
+          onTap: () => Navigator.pop(sheetCtx, 'url'),
         ),
       ],
     );
@@ -330,7 +500,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.62),
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A2220),
+        backgroundColor: AppTheme.inkLift,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: Text(
           'Ссылка на фото',
@@ -344,7 +514,7 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
           autofocus: true,
           keyboardType: TextInputType.url,
           style: GoogleFonts.figtree(color: AppTheme.paper),
-          cursorColor: _kYellow,
+          cursorColor: AppTheme.lime,
           decoration: InputDecoration(
             hintText: 'https://…',
             hintStyle: GoogleFonts.figtree(color: AppTheme.paperMuted),
@@ -367,11 +537,14 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, controller.text),
-            style: FilledButton.styleFrom(backgroundColor: _kYellow),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppTheme.lime,
+              foregroundColor: AppTheme.ink,
+            ),
             child: Text(
               'Загрузить',
               style: GoogleFonts.figtree(
-                color: const Color(0xFF1A1408),
+                color: AppTheme.ink,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -399,9 +572,10 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
         : groupArtistReleases(
             artistTracks: tracks,
             libraryTracks: library.catalogTracks,
-            isThisArtist: (name) =>
-                library.artistCardName(name).toLowerCase() ==
-                widget.artist.toLowerCase(),
+            isThisArtist: (name) {
+              final card = library.artistCardName(name).toLowerCase();
+              return card == widget.artist.toLowerCase();
+            },
             cardName: library.artistCardName,
           );
     final albums = groups?.albums ?? const <ArtistRelease>[];
@@ -409,6 +583,8 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
     final singles = groups?.singles ?? const <ArtistRelease>[];
     final appearances = groups?.appearances ?? const <ArtistRelease>[];
     final photoPath = _resolvePhoto(library, popular);
+    final verifiedCount = tracks.where((t) => t.verified).length;
+    final allVerified = tracks.isNotEmpty && verifiedCount == tracks.length;
 
     return Scaffold(
       backgroundColor: AppTheme.ink,
@@ -421,27 +597,52 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
               icon: const Icon(Icons.arrow_back),
               onPressed: () => Navigator.of(context).pop(),
             ),
-            title: Text(
-              widget.artist,
-              style: GoogleFonts.syne(fontWeight: FontWeight.w700),
+            title: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    widget.artist,
+                    style: GoogleFonts.syne(fontWeight: FontWeight.w700),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (allVerified) ...[
+                  const SizedBox(width: 8),
+                  const VerifiedBadge(verified: true, size: 18),
+                ],
+              ],
             ),
           ),
-          SliverToBoxAdapter(child: _Header(
-            artist: widget.artist,
-            photoPath: photoPath,
-            canClearPhoto: library.artistPhotoPath(widget.artist) != null,
-            chartRank: widget.chartRank,
-            trackCount: tracks.length,
-            onListen: () => player.playTracks(popular, shuffle: false),
-            onShuffle: () => player.playTracks(tracks, shuffle: true),
-            onPickPhoto: () => _pickPhoto(context),
-            onClearPhoto: () => _clearPhoto(context),
-            onMerge: () => _mergePerson(context),
-            mergeTooltip: widget.byProducer
-                ? 'Объединить продюсеров'
-                : 'Объединить артистов',
-            roleLabel: widget.byProducer ? 'Продюсер' : 'Артист',
-          )),
+          SliverToBoxAdapter(
+            child: _Header(
+              artist: widget.artist,
+              photoPath: photoPath,
+              canClearPhoto: library.artistPhotoPath(widget.artist) != null,
+              chartRank: widget.chartRank,
+              playCount: widget.playCount,
+              trackCount: tracks.length,
+              verifiedCount: verifiedCount,
+              allVerified: allVerified,
+              onListen: () => player.playTracks(popular, shuffle: false),
+              onShuffle: () => player.playTracks(tracks, shuffle: true),
+              onPickPhoto: () => _pickPhoto(context),
+              onClearPhoto: () => _clearPhoto(context),
+              onMerge: () => _mergePerson(context),
+              mergeTooltip: widget.byProducer
+                  ? 'Объединить продюсеров'
+                  : 'Объединить артистов',
+              roleLabel: widget.byProducer ? 'Продюсер' : 'Артист',
+              showWatchControls: !widget.byProducer,
+              tracked: _watchEntry?.tracked ?? false,
+              watchBusy: _watchBusy,
+              yandexUrl: _watchEntry?.yandexUrl,
+              spotifyUrl: _watchEntry?.spotifyUrl,
+              youtubeMusicUrl: _watchEntry?.youtubeMusicUrl,
+              onEditLinks: _editLinks,
+              onTrackedChanged: _setTracked,
+              onOpenLink: _openWatchLink,
+            ),
+          ),
           if (widget.byProducer) ...[
             if (popular.isNotEmpty) ...[
               SliverToBoxAdapter(
@@ -461,23 +662,19 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
                 ),
               ),
               SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final track = popular[index];
-                    final plays = library.playCountFor(
-                      widget.trackPlayCounts,
-                      track.trackKey,
-                    );
-                    return _PopularTrackRow(
-                      index: index + 1,
-                      track: track,
-                      plays: plays,
-                      onTap: () =>
-                          player.playTracks(popular, startIndex: index),
-                    );
-                  },
-                  childCount: popular.length.clamp(0, 10),
-                ),
+                delegate: SliverChildBuilderDelegate((context, index) {
+                  final track = popular[index];
+                  final plays = library.playCountFor(
+                    widget.trackPlayCounts,
+                    track.trackKey,
+                  );
+                  return _PopularTrackRow(
+                    index: index + 1,
+                    track: track,
+                    plays: plays,
+                    onTap: () => player.playTracks(popular, startIndex: index),
+                  );
+                }, childCount: popular.length.clamp(0, 10)),
               ),
             ],
             if (collabs.isEmpty)
@@ -533,129 +730,125 @@ class _ArtistDetailScreenState extends State<ArtistDetailScreen> {
                 ),
               ),
               SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final track = popular[index];
-                    final plays = library.playCountFor(
-                      widget.trackPlayCounts,
-                      track.trackKey,
-                    );
-                    return _PopularTrackRow(
-                      index: index + 1,
-                      track: track,
-                      plays: plays,
-                      onTap: () =>
-                          player.playTracks(popular, startIndex: index),
-                    );
-                  },
-                  childCount: popular.length.clamp(0, 10),
-                ),
+                delegate: SliverChildBuilderDelegate((context, index) {
+                  final track = popular[index];
+                  final plays = library.playCountFor(
+                    widget.trackPlayCounts,
+                    track.trackKey,
+                  );
+                  return _PopularTrackRow(
+                    index: index + 1,
+                    track: track,
+                    plays: plays,
+                    onTap: () => player.playTracks(popular, startIndex: index),
+                  );
+                }, childCount: popular.length.clamp(0, 10)),
               ),
             ],
             if (albums.isNotEmpty) ...[
-            const SliverToBoxAdapter(child: SizedBox(height: 12)),
-            SliverToBoxAdapter(
-              child: _SectionTitle(
-                title: 'Альбомы',
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => _ArtistAllReleasesScreen(
-                        artist: widget.artist,
-                        section: _ReleaseSection.albums,
-                        playCountsByKey: widget.trackPlayCounts,
+              const SliverToBoxAdapter(child: SizedBox(height: 12)),
+              SliverToBoxAdapter(
+                child: _SectionTitle(
+                  title: 'Альбомы',
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => _ArtistAllReleasesScreen(
+                          artist: widget.artist,
+                          section: _ReleaseSection.albums,
+                          playCountsByKey: widget.trackPlayCounts,
+                        ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
-            ),
-            SliverToBoxAdapter(
-              child: _ReleaseCarousel(
-                releases: albums,
-                artist: widget.artist,
-                playCountsByKey: widget.trackPlayCounts,
+              SliverToBoxAdapter(
+                child: _ReleaseCarousel(
+                  releases: albums,
+                  artist: widget.artist,
+                  playCountsByKey: widget.trackPlayCounts,
+                ),
               ),
-            ),
-          ],
-          if (eps.isNotEmpty) ...[
-            const SliverToBoxAdapter(child: SizedBox(height: 8)),
-            SliverToBoxAdapter(
-              child: _SectionTitle(
-                title: 'EP',
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => _ArtistAllReleasesScreen(
-                        artist: widget.artist,
-                        section: _ReleaseSection.eps,
-                        playCountsByKey: widget.trackPlayCounts,
+            ],
+            if (eps.isNotEmpty) ...[
+              const SliverToBoxAdapter(child: SizedBox(height: 8)),
+              SliverToBoxAdapter(
+                child: _SectionTitle(
+                  title: 'EP',
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => _ArtistAllReleasesScreen(
+                          artist: widget.artist,
+                          section: _ReleaseSection.eps,
+                          playCountsByKey: widget.trackPlayCounts,
+                        ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
-            ),
-            SliverToBoxAdapter(
-              child: _ReleaseCarousel(
-                releases: eps,
-                artist: widget.artist,
-                playCountsByKey: widget.trackPlayCounts,
+              SliverToBoxAdapter(
+                child: _ReleaseCarousel(
+                  releases: eps,
+                  artist: widget.artist,
+                  playCountsByKey: widget.trackPlayCounts,
+                ),
               ),
-            ),
-          ],
-          if (singles.isNotEmpty) ...[
-            const SliverToBoxAdapter(child: SizedBox(height: 8)),
-            SliverToBoxAdapter(
-              child: _SectionTitle(
-                title: 'Синглы',
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => _ArtistAllReleasesScreen(
-                        artist: widget.artist,
-                        section: _ReleaseSection.singles,
-                        playCountsByKey: widget.trackPlayCounts,
+            ],
+            if (singles.isNotEmpty) ...[
+              const SliverToBoxAdapter(child: SizedBox(height: 8)),
+              SliverToBoxAdapter(
+                child: _SectionTitle(
+                  title: 'Синглы',
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => _ArtistAllReleasesScreen(
+                          artist: widget.artist,
+                          section: _ReleaseSection.singles,
+                          playCountsByKey: widget.trackPlayCounts,
+                        ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
-            ),
-            SliverToBoxAdapter(
-              child: _ReleaseCarousel(
-                releases: singles,
-                artist: widget.artist,
-                playCountsByKey: widget.trackPlayCounts,
+              SliverToBoxAdapter(
+                child: _ReleaseCarousel(
+                  releases: singles,
+                  artist: widget.artist,
+                  playCountsByKey: widget.trackPlayCounts,
+                ),
               ),
-            ),
-          ],
-          if (appearances.isNotEmpty) ...[
-            const SliverToBoxAdapter(child: SizedBox(height: 8)),
-            SliverToBoxAdapter(
-              child: _SectionTitle(
-                title: 'Участие в релизах',
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => _ArtistAllReleasesScreen(
-                        artist: widget.artist,
-                        section: _ReleaseSection.appearances,
-                        playCountsByKey: widget.trackPlayCounts,
+            ],
+            if (appearances.isNotEmpty) ...[
+              const SliverToBoxAdapter(child: SizedBox(height: 8)),
+              SliverToBoxAdapter(
+                child: _SectionTitle(
+                  title: 'Участие в релизах',
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => _ArtistAllReleasesScreen(
+                          artist: widget.artist,
+                          section: _ReleaseSection.appearances,
+                          playCountsByKey: widget.trackPlayCounts,
+                        ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
-            ),
-            SliverToBoxAdapter(
-              child: _ReleaseCarousel(
-                releases: appearances,
-                artist: widget.artist,
-                playCountsByKey: widget.trackPlayCounts,
+              SliverToBoxAdapter(
+                child: _ReleaseCarousel(
+                  releases: appearances,
+                  artist: widget.artist,
+                  playCountsByKey: widget.trackPlayCounts,
+                ),
               ),
-            ),
-          ],
+            ],
           ],
           const SliverToBoxAdapter(child: SizedBox(height: 48)),
         ],
@@ -670,7 +863,10 @@ class _Header extends StatelessWidget {
     required this.photoPath,
     required this.canClearPhoto,
     required this.chartRank,
+    required this.playCount,
     required this.trackCount,
+    required this.verifiedCount,
+    required this.allVerified,
     required this.onListen,
     required this.onShuffle,
     required this.onPickPhoto,
@@ -678,13 +874,25 @@ class _Header extends StatelessWidget {
     this.onMerge,
     this.mergeTooltip = 'Объединить артистов',
     this.roleLabel = 'Артист',
+    this.showWatchControls = false,
+    this.tracked = false,
+    this.watchBusy = false,
+    this.yandexUrl,
+    this.spotifyUrl,
+    this.youtubeMusicUrl,
+    this.onEditLinks,
+    this.onTrackedChanged,
+    this.onOpenLink,
   });
 
   final String artist;
   final String? photoPath;
   final bool canClearPhoto;
   final int chartRank;
+  final int playCount;
   final int trackCount;
+  final int verifiedCount;
+  final bool allVerified;
   final VoidCallback onListen;
   final VoidCallback onShuffle;
   final VoidCallback onPickPhoto;
@@ -692,127 +900,303 @@ class _Header extends StatelessWidget {
   final VoidCallback? onMerge;
   final String mergeTooltip;
   final String roleLabel;
+  final bool showWatchControls;
+  final bool tracked;
+  final bool watchBusy;
+  final String? yandexUrl;
+  final String? spotifyUrl;
+  final String? youtubeMusicUrl;
+  final VoidCallback? onEditLinks;
+  final ValueChanged<bool>? onTrackedChanged;
+  final ValueChanged<String?>? onOpenLink;
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final height = (size.width * 1.08).clamp(340.0, 560.0);
-    final path = photoPath;
-    final hasPhoto = path != null && File(path).existsSync();
-    final chipColor = Colors.white.withValues(alpha: 0.78);
+    final wide = MediaQuery.sizeOf(context).width >= 700;
+    final photoSize = wide ? 208.0 : 156.0;
+    final playsLabel = playCount > 0
+        ? '${NumberFormat.compact(locale: 'ru').format(playCount)} прослушиваний'
+        : 'Нет прослушиваний';
 
-    return SizedBox(
-      height: height,
-      width: double.infinity,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (hasPhoto)
-            GestureDetector(
-              onTap: () => _showArtistPhoto(context, File(path)),
-              child: fileCover(
-                context,
-                path,
-                logicalSize: size.width,
-                fit: BoxFit.cover,
-                filterQuality: FilterQuality.high,
-              ),
-            )
-          else
-            const AmbientBackdrop(
-              accent: Color(0xFF3D6B8B),
-              secondary: Color(0xFF2A4A5C),
-            ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.black.withValues(alpha: 0.4),
-                  Colors.black.withValues(alpha: 0.08),
-                  AppTheme.ink.withValues(alpha: 0.72),
-                  AppTheme.ink,
-                ],
-                stops: const [0, 0.32, 0.7, 1],
-              ),
-            ),
+    final photo = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        _ArtistPhoto(path: photoPath, size: photoSize),
+        Positioned(
+          top: 6,
+          right: 6,
+          child: _HeaderOverflowMenu(
+            canClearPhoto: canClearPhoto,
+            mergeTooltip: mergeTooltip,
+            onPickPhoto: onPickPhoto,
+            onClearPhoto: onClearPhoto,
+            onMerge: onMerge,
+            onEditLinks: showWatchControls ? onEditLinks : null,
           ),
-          Positioned(
-            top: 10,
-            right: 12,
-            child: _HeaderOverflowMenu(
-              canClearPhoto: canClearPhoto,
-              mergeTooltip: mergeTooltip,
-              onPickPhoto: onPickPhoto,
-              onClearPhoto: onClearPhoto,
-              onMerge: onMerge,
-            ),
+        ),
+      ],
+    );
+
+    final linkButtons = <Widget>[
+      if ((yandexUrl ?? '').trim().isNotEmpty)
+        SourceLinkButton(
+          source: ReleaseSource.yandex,
+          onPressed: () => onOpenLink?.call(yandexUrl),
+        ),
+      if ((spotifyUrl ?? '').trim().isNotEmpty)
+        SourceLinkButton(
+          source: ReleaseSource.spotify,
+          onPressed: () => onOpenLink?.call(spotifyUrl),
+        ),
+      if ((youtubeMusicUrl ?? '').trim().isNotEmpty)
+        SourceLinkButton(
+          source: ReleaseSource.youtubeMusic,
+          onPressed: () => onOpenLink?.call(youtubeMusicUrl),
+        ),
+    ];
+
+    final rolePill = DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppTheme.lime.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: AppTheme.lime.withValues(alpha: 0.28)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        child: Text(
+          roleLabel.toUpperCase(),
+          style: GoogleFonts.figtree(
+            color: AppTheme.lime,
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.2,
+            height: 1,
           ),
-          Positioned(
-            left: 24,
-            right: 24,
-            bottom: 24,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  roleLabel,
-                  style: GoogleFonts.figtree(
-                    color: chipColor,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+        ),
+      ),
+    );
+
+    final info = Column(
+      crossAxisAlignment: wide
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
+      children: [
+        rolePill,
+        const SizedBox(height: 14),
+        Row(
+          mainAxisAlignment: wide
+              ? MainAxisAlignment.start
+              : MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Flexible(
+              child: Text(
+                artist,
+                textAlign: wide ? TextAlign.left : TextAlign.center,
+                style: GoogleFonts.syne(
+                  color: AppTheme.paper,
+                  fontSize: wide ? 48 : 34,
+                  fontWeight: FontWeight.w800,
+                  height: 0.98,
+                  letterSpacing: -1.4,
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  artist,
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.syne(
-                    color: Colors.white,
-                    fontSize: 34,
-                    fontWeight: FontWeight.w800,
-                    height: 1.05,
-                    letterSpacing: -1,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 16,
-                  runSpacing: 6,
-                  children: [
-                    _MetaChip(
-                      icon: Icons.emoji_events_outlined,
-                      text: chartRank > 0
-                          ? '$chartRank место в топе'
-                          : 'Нет в топе',
-                      color: chipColor,
+              ),
+            ),
+            if (allVerified) ...[
+              const SizedBox(width: 12),
+              VerifiedBadge(verified: true, size: wide ? 30 : 24),
+            ],
+          ],
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          alignment: wide ? WrapAlignment.start : WrapAlignment.center,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _MetaChip(
+              icon: Icons.graphic_eq_rounded,
+              text: playsLabel,
+              accent: true,
+            ),
+            _MetaChip(
+              icon: Icons.music_note_rounded,
+              text: '$trackCount треков',
+            ),
+            if (chartRank > 0)
+              _MetaChip(
+                icon: Icons.emoji_events_rounded,
+                text: '$chartRank в топе',
+              ),
+            if (verifiedCount > 0)
+              _MetaChip(
+                icon: Icons.verified_rounded,
+                text: allVerified
+                    ? 'Все проверены'
+                    : '$verifiedCount / $trackCount проверены',
+              ),
+          ],
+        ),
+        if (showWatchControls) ...[
+          const SizedBox(height: 18),
+          Wrap(
+            alignment: wide ? WrapAlignment.start : WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 14,
+            runSpacing: 10,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Отслеживать',
+                    style: GoogleFonts.figtree(
+                      color: AppTheme.paper,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
                     ),
-                    _MetaChip(
-                      icon: Icons.music_note_outlined,
-                      text: '$trackCount треков',
-                      color: chipColor,
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    height: 32,
+                    child: Switch.adaptive(
+                      value: tracked,
+                      onChanged: watchBusy ? null : onTrackedChanged,
+                      activeThumbColor: AppTheme.ink,
+                      activeTrackColor: AppTheme.lime,
+                    ),
+                  ),
+                  if (watchBusy) ...[
+                    const SizedBox(width: 10),
+                    const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppTheme.lime,
+                      ),
                     ),
                   ],
+                ],
+              ),
+              if (linkButtons.isNotEmpty)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < linkButtons.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 8),
+                      linkButtons[i],
+                    ],
+                  ],
                 ),
-                const SizedBox(height: 20),
-                ListenActions(
-                  onListen: onListen,
-                  onShuffle: onShuffle,
-                  center: true,
-                ),
-              ],
-            ),
+            ],
           ),
         ],
+        const SizedBox(height: 24),
+        ListenActions(onListen: onListen, onShuffle: onShuffle, center: !wide),
+      ],
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(28),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color.lerp(AppTheme.inkLift, AppTheme.moss, 0.22)!,
+              AppTheme.inkLift,
+              Color.lerp(AppTheme.inkLift, AppTheme.lime, 0.14)!,
+            ],
+            stops: const [0.0, 0.52, 1.0],
+          ),
+          border: Border.all(color: AppTheme.paper.withValues(alpha: 0.08)),
+          boxShadow: [
+            BoxShadow(
+              color: AppTheme.moss.withValues(alpha: 0.16),
+              blurRadius: 36,
+              offset: const Offset(0, 18),
+            ),
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.28),
+              blurRadius: 24,
+              offset: const Offset(0, 10),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(28),
+          child: Stack(
+            children: [
+              Positioned(
+                right: -60,
+                top: -70,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 220,
+                    height: 220,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          AppTheme.mossBright.withValues(alpha: 0.28),
+                          AppTheme.mossBright.withValues(alpha: 0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: wide ? 180 : -40,
+                bottom: -90,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 260,
+                    height: 260,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          AppTheme.lime.withValues(alpha: 0.16),
+                          AppTheme.lime.withValues(alpha: 0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  wide ? 28 : 22,
+                  wide ? 30 : 24,
+                  wide ? 28 : 22,
+                  wide ? 30 : 24,
+                ),
+                child: wide
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          photo,
+                          const SizedBox(width: 32),
+                          Expanded(child: info),
+                        ],
+                      )
+                    : Column(
+                        children: [photo, const SizedBox(height: 22), info],
+                      ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
-enum _HeaderMenuAction { pickPhoto, merge, clearPhoto }
+enum _HeaderMenuAction { pickPhoto, merge, clearPhoto, editLinks }
 
 class _HeaderOverflowMenu extends StatelessWidget {
   const _HeaderOverflowMenu({
@@ -821,6 +1205,7 @@ class _HeaderOverflowMenu extends StatelessWidget {
     required this.onPickPhoto,
     required this.onClearPhoto,
     this.onMerge,
+    this.onEditLinks,
   });
 
   final bool canClearPhoto;
@@ -828,13 +1213,14 @@ class _HeaderOverflowMenu extends StatelessWidget {
   final VoidCallback onPickPhoto;
   final VoidCallback onClearPhoto;
   final VoidCallback? onMerge;
+  final VoidCallback? onEditLinks;
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.black.withValues(alpha: 0.38),
+      color: AppTheme.inkLift.withValues(alpha: 0.92),
       shape: CircleBorder(
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
+        side: BorderSide(color: AppTheme.paper.withValues(alpha: 0.12)),
       ),
       clipBehavior: Clip.antiAlias,
       child: PopupMenuButton<_HeaderMenuAction>(
@@ -851,6 +1237,8 @@ class _HeaderOverflowMenu extends StatelessWidget {
               onMerge?.call();
             case _HeaderMenuAction.clearPhoto:
               onClearPhoto();
+            case _HeaderMenuAction.editLinks:
+              onEditLinks?.call();
           }
         },
         itemBuilder: (_) => [
@@ -861,6 +1249,14 @@ class _HeaderOverflowMenu extends StatelessWidget {
               label: 'Загрузить фото',
             ),
           ),
+          if (onEditLinks != null)
+            const PopupMenuItem(
+              value: _HeaderMenuAction.editLinks,
+              child: _HeaderMenuRow(
+                icon: Icons.link_rounded,
+                label: 'Редактировать ссылки',
+              ),
+            ),
           if (onMerge != null)
             PopupMenuItem(
               value: _HeaderMenuAction.merge,
@@ -883,11 +1279,7 @@ class _HeaderOverflowMenu extends StatelessWidget {
         child: const SizedBox(
           width: 40,
           height: 40,
-          child: Icon(
-            Icons.more_horiz_rounded,
-            color: Colors.white,
-            size: 22,
-          ),
+          child: Icon(Icons.more_horiz_rounded, size: 22),
         ),
       ),
     );
@@ -914,6 +1306,75 @@ class _HeaderMenuRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ArtistPhoto extends StatelessWidget {
+  const _ArtistPhoto({required this.path, required this.size});
+
+  final String? path;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final file = path != null && File(path!).existsSync() ? File(path!) : null;
+    final image = file == null
+        ? ColoredBox(
+            color: Color.lerp(AppTheme.ink, AppTheme.inkLift, 0.7)!,
+            child: Icon(
+              Icons.person_rounded,
+              size: size * 0.42,
+              color: AppTheme.mossBright,
+            ),
+          )
+        : fileCover(
+            context,
+            file.path,
+            logicalSize: size,
+            filterQuality: FilterQuality.high,
+          );
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () => _showArtistPhoto(context, file),
+        child: Container(
+          width: size,
+          height: size,
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: const SweepGradient(
+              colors: [
+                AppTheme.moss,
+                AppTheme.mossBright,
+                AppTheme.lime,
+                AppTheme.moss,
+              ],
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: AppTheme.moss.withValues(alpha: 0.35),
+                blurRadius: 28,
+                offset: const Offset(0, 12),
+              ),
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.4),
+                blurRadius: 22,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: AppTheme.ink, width: 3),
+            ),
+            child: ClipOval(child: image),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -963,30 +1424,45 @@ class _MetaChip extends StatelessWidget {
   const _MetaChip({
     required this.icon,
     required this.text,
-    this.color,
+    this.accent = false,
   });
 
   final IconData icon;
   final String text;
-  final Color? color;
+  final bool accent;
 
   @override
   Widget build(BuildContext context) {
-    final c = color ?? AppTheme.paperMuted;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 16, color: c),
-        const SizedBox(width: 6),
-        Text(
-          text,
-          style: GoogleFonts.figtree(
-            color: c,
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-          ),
+    final color = accent ? AppTheme.mossBright : AppTheme.paperMuted;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppTheme.ink.withValues(alpha: accent ? 0.42 : 0.28),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: accent
+              ? AppTheme.mossBright.withValues(alpha: 0.35)
+              : AppTheme.paper.withValues(alpha: 0.1),
         ),
-      ],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: color),
+            const SizedBox(width: 7),
+            Text(
+              text,
+              style: GoogleFonts.figtree(
+                color: accent ? AppTheme.paper : AppTheme.paperMuted,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                height: 1,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1070,10 +1546,7 @@ class _PopularTrackRow extends StatelessWidget {
                     ),
                   ),
                 ),
-                TrackCoverPlay(
-                  path: track.coverPath,
-                  onPlay: onTap,
-                ),
+                TrackCoverPlay(path: track.coverPath, onPlay: onTap),
                 const SizedBox(width: 14),
                 Expanded(
                   child: TrackMetaLinks(
@@ -1129,28 +1602,116 @@ class _ProducerCollab {
   final String? coverPath;
 }
 
-class _CollabCarousel extends StatelessWidget {
+class _CollabCarousel extends StatefulWidget {
   const _CollabCarousel({required this.collabs, required this.onOpen});
 
   final List<_ProducerCollab> collabs;
   final ValueChanged<_ProducerCollab> onOpen;
 
   @override
+  State<_CollabCarousel> createState() => _CollabCarouselState();
+}
+
+class _CollabCarouselState extends State<_CollabCarousel> {
+  final _controller = ScrollController();
+  bool _canBack = false;
+  bool _canForward = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_syncArrows);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncArrows());
+  }
+
+  @override
+  void didUpdateWidget(covariant _CollabCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncArrows());
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_syncArrows);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _syncArrows() {
+    if (!_controller.hasClients) return;
+    final pos = _controller.position;
+    final back = pos.pixels > 4;
+    final forward = pos.pixels < pos.maxScrollExtent - 4;
+    if (back != _canBack || forward != _canForward) {
+      setState(() {
+        _canBack = back;
+        _canForward = forward;
+      });
+    }
+  }
+
+  void _page(bool forward) {
+    if (!_controller.hasClients) return;
+    final delta = forward ? 320.0 : -320.0;
+    final target = (_controller.offset + delta).clamp(
+      0.0,
+      _controller.position.maxScrollExtent,
+    );
+    _controller.animateTo(
+      target,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    const coverSize = 148.0;
+    final arrowTop = (coverSize - 40) / 2;
     return SizedBox(
       height: 236,
-      child: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        scrollDirection: Axis.horizontal,
-        itemCount: collabs.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 14),
-        itemBuilder: (context, index) {
-          final collab = collabs[index];
-          return _CollabCard(
-            collab: collab,
-            onTap: () => onOpen(collab),
-          );
-        },
+      child: Stack(
+        children: [
+          NotificationListener<ScrollMetricsNotification>(
+            onNotification: (_) {
+              _syncArrows();
+              return false;
+            },
+            child: ListView.separated(
+              controller: _controller,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              scrollDirection: Axis.horizontal,
+              itemCount: widget.collabs.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 14),
+              itemBuilder: (context, index) {
+                final collab = widget.collabs[index];
+                return _CollabCard(
+                  collab: collab,
+                  onTap: () => widget.onOpen(collab),
+                );
+              },
+            ),
+          ),
+          if (_canBack)
+            Positioned(
+              left: 4,
+              top: arrowTop,
+              child: _CarouselArrow(
+                forward: false,
+                onPressed: () => _page(false),
+              ),
+            ),
+          if (_canForward)
+            Positioned(
+              right: 4,
+              top: arrowTop,
+              child: _CarouselArrow(
+                forward: true,
+                onPressed: () => _page(true),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1295,7 +1856,7 @@ String _trackCountLabel(int count) {
   return '$count треков';
 }
 
-class _ReleaseCarousel extends StatelessWidget {
+class _ReleaseCarousel extends StatefulWidget {
   const _ReleaseCarousel({
     required this.releases,
     required this.artist,
@@ -1307,33 +1868,160 @@ class _ReleaseCarousel extends StatelessWidget {
   final Map<String, int> playCountsByKey;
 
   @override
+  State<_ReleaseCarousel> createState() => _ReleaseCarouselState();
+}
+
+class _ReleaseCarouselState extends State<_ReleaseCarousel> {
+  final _controller = ScrollController();
+  bool _canBack = false;
+  bool _canForward = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_syncArrows);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncArrows());
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_syncArrows);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _syncArrows() {
+    if (!_controller.hasClients) return;
+    final pos = _controller.position;
+    final back = pos.pixels > 4;
+    final forward = pos.pixels < pos.maxScrollExtent - 4;
+    if (back != _canBack || forward != _canForward) {
+      setState(() {
+        _canBack = back;
+        _canForward = forward;
+      });
+    }
+  }
+
+  void _page(bool forward) {
+    if (!_controller.hasClients) return;
+    final delta = forward ? 320.0 : -320.0;
+    final target = (_controller.offset + delta).clamp(
+      0.0,
+      _controller.position.maxScrollExtent,
+    );
+    _controller.animateTo(
+      target,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  static const _coverSize = 148.0;
+  static const _arrowSize = 40.0;
+
+  @override
   Widget build(BuildContext context) {
+    // Center arrows on the cover, not the full card (cover + captions).
+    final arrowTop = (_coverSize - _arrowSize) / 2;
+
     return SizedBox(
       height: 252,
-      child: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        scrollDirection: Axis.horizontal,
-        itemCount: releases.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 14),
-        itemBuilder: (context, index) {
-          final release = releases[index];
-          final credit = _releaseArtistLine(release, artist);
-          return _ReleaseCard(
-            release: release,
-            artist: credit,
-            listenCount: releaseListenCount(release, playCountsByKey),
-            onTap: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => ReleaseDetailScreen(
-                    release: release,
-                    primaryArtist: credit,
-                  ),
-                ),
-              );
+      child: Stack(
+        children: [
+          NotificationListener<ScrollMetricsNotification>(
+            onNotification: (_) {
+              _syncArrows();
+              return false;
             },
+            child: ListView.separated(
+              controller: _controller,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              scrollDirection: Axis.horizontal,
+              itemCount: widget.releases.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 14),
+              itemBuilder: (context, index) {
+                final release = widget.releases[index];
+                final credit = _releaseArtistLine(release, widget.artist);
+                return _ReleaseCard(
+                  release: release,
+                  artist: credit,
+                  listenCount: releaseListenCount(
+                    release,
+                    widget.playCountsByKey,
+                  ),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => ReleaseDetailScreen(
+                          release: release,
+                          primaryArtist: credit,
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+          if (_canBack)
+            Positioned(
+              left: 4,
+              top: arrowTop,
+              child: _CarouselArrow(
+                forward: false,
+                onPressed: () => _page(false),
+              ),
+            ),
+          if (_canForward)
+            Positioned(
+              right: 4,
+              top: arrowTop,
+              child: _CarouselArrow(
+                forward: true,
+                onPressed: () => _page(true),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CarouselArrow extends StatelessWidget {
+  const _CarouselArrow({required this.forward, required this.onPressed});
+
+  final bool forward;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    // const Icon keeps glyphs through release icon tree-shaking.
+    final icon = forward
+        ? const Icon(
+            Icons.chevron_right_rounded,
+            size: 28,
+            color: Color(0xFF1A1A1A),
+          )
+        : const Icon(
+            Icons.chevron_left_rounded,
+            size: 28,
+            color: Color(0xFF1A1A1A),
           );
-        },
+
+    return Material(
+      color: Colors.white.withValues(alpha: 0.82),
+      shape: const CircleBorder(),
+      elevation: 0,
+      shadowColor: Colors.transparent,
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        mouseCursor: SystemMouseCursors.click,
+        onTap: onPressed,
+        hoverColor: Colors.white.withValues(alpha: 0.2),
+        splashColor: Colors.white.withValues(alpha: 0.35),
+        child: SizedBox(width: 40, height: 40, child: Center(child: icon)),
       ),
     );
   }
@@ -1360,6 +2048,7 @@ class _ReleaseCard extends StatelessWidget {
   final String artist;
   final VoidCallback onTap;
   final int listenCount;
+
   /// Null expands to the parent (grid cell).
   final double? width;
 
@@ -1377,64 +2066,64 @@ class _ReleaseCard extends StatelessWidget {
     return TrackContextMenu(
       actions: releaseMenuActions(context, release),
       child: InkWell(
-      mouseCursor: SystemMouseCursors.click,
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: SizedBox(
-        width: width,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.35),
-                    blurRadius: 14,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
+        mouseCursor: SystemMouseCursors.click,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          width: width,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.35),
+                      blurRadius: 14,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: AspectRatio(aspectRatio: 1, child: cover),
+                ),
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: AspectRatio(aspectRatio: 1, child: cover),
+              const SizedBox(height: 10),
+              Text(
+                metaFieldText(release.title),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.figtree(
+                  color: AppTheme.paper,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                  height: 1.2,
+                ),
               ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              metaFieldText(release.title),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.figtree(
-                color: AppTheme.paper,
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
-                height: 1.2,
+              const SizedBox(height: 2),
+              Text(
+                artist,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.figtree(
+                  color: AppTheme.paperMuted,
+                  fontSize: 12,
+                ),
               ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              artist,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.figtree(
-                color: AppTheme.paperMuted,
-                fontSize: 12,
+              Text(
+                releaseCaption(release, listenCount),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.figtree(
+                  color: AppTheme.paperMuted,
+                  fontSize: 12,
+                ),
               ),
-            ),
-            Text(
-              releaseCaption(release, listenCount),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.figtree(
-                color: AppTheme.paperMuted,
-                fontSize: 12,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -1510,10 +2199,8 @@ class _ArtistAllReleasesScreen extends StatelessWidget {
   void _open(BuildContext context, ArtistRelease release, String credit) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => ReleaseDetailScreen(
-          release: release,
-          primaryArtist: credit,
-        ),
+        builder: (_) =>
+            ReleaseDetailScreen(release: release, primaryArtist: credit),
       ),
     );
   }
@@ -1561,13 +2248,11 @@ class _MergeArtistSheet extends StatefulWidget {
     required this.currentArtist,
     required this.candidates,
     required this.producers,
-    required this.sheetContext,
   });
 
   final String currentArtist;
   final List<String> candidates;
   final bool producers;
-  final BuildContext sheetContext;
 
   @override
   State<_MergeArtistSheet> createState() => _MergeArtistSheetState();
@@ -1578,116 +2263,96 @@ class _MergeArtistSheetState extends State<_MergeArtistSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final library = context.watch<LibraryService>();
     final q = _query.trim().toLowerCase();
     final filtered = q.isEmpty
         ? widget.candidates
-        : widget.candidates
-            .where((n) => n.toLowerCase().contains(q))
-            .toList();
-    final role = widget.producers ? 'продюсера' : 'артиста';
+        : widget.candidates.where((n) => n.toLowerCase().contains(q)).toList();
+    final height = MediaQuery.sizeOf(context).height * 0.7;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-          child: Text(
-            'Добавить к «${widget.currentArtist}». Имена в треках не меняются.',
-            style: GoogleFonts.figtree(
-              color: AppTheme.paperMuted,
-              fontSize: 13,
-              height: 1.35,
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-          child: TextField(
-            autofocus: true,
-            cursorColor: _kYellow,
-            onChanged: (v) => setState(() => _query = v),
-            style: GoogleFonts.figtree(color: AppTheme.paper),
-            decoration: InputDecoration(
-              hintText: 'Поиск $role',
-              hintStyle: GoogleFonts.figtree(color: AppTheme.paperMuted),
-              prefixIcon: Icon(
-                Icons.search_rounded,
-                color: AppTheme.paperMuted.withValues(alpha: 0.9),
-              ),
-              filled: true,
-              fillColor: Colors.white.withValues(alpha: 0.06),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 12,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
-              ),
-            ),
-          ),
-        ),
-        Expanded(
-          child: filtered.isEmpty
-              ? Center(
-                  child: Text(
-                    'Ничего не найдено',
-                    style: GoogleFonts.figtree(color: AppTheme.paperMuted),
-                  ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-                  itemCount: filtered.length,
-                  itemBuilder: (context, index) {
-                    final name = filtered[index];
-                    final photo = library.artistPhotoPath(name);
-                    return SheetRow(
-                      title: name,
-                      subtitle: widget.producers ? 'Продюсер' : 'Артист',
-                      leading: _MergeAvatar(name: name, photoPath: photo),
-                      onTap: () => popAppSheet(widget.sheetContext, name),
-                    );
-                  },
-                ),
-        ),
-      ],
-    );
-  }
-}
-
-class _MergeAvatar extends StatelessWidget {
-  const _MergeAvatar({required this.name, this.photoPath});
-
-  final String name;
-  final String? photoPath;
-
-  @override
-  Widget build(BuildContext context) {
-    final path = photoPath;
-    final has = path != null && File(path).existsSync();
-    final letter = name.isNotEmpty ? name[0].toUpperCase() : '?';
-    return Container(
-      width: 44,
-      height: 44,
-      decoration: BoxDecoration(
-        color: AppTheme.inkLift,
-        shape: BoxShape.circle,
-        border: Border.all(color: AppTheme.paper.withValues(alpha: 0.08)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: has
-          ? fileCover(context, path, logicalSize: 44)
-          : Center(
+    return SafeArea(
+      child: SizedBox(
+        height: height,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: Text(
-                letter,
+                'Объединить с «${widget.currentArtist}»',
                 style: GoogleFonts.syne(
-                  color: _kYellow,
-                  fontWeight: FontWeight.w800,
+                  color: AppTheme.paper,
+                  fontWeight: FontWeight.w700,
                   fontSize: 18,
                 ),
               ),
             ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                widget.producers
+                    ? 'Выберите продюсера, которого нужно добавить на эту карточку. '
+                          'Имена в треках не меняются.'
+                    : 'Выберите артиста, которого нужно добавить на эту карточку. '
+                          'Имена в треках не меняются.',
+                style: GoogleFonts.figtree(
+                  color: AppTheme.paperMuted,
+                  fontSize: 13,
+                  height: 1.35,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: TextField(
+                autofocus: true,
+                onChanged: (v) => setState(() => _query = v),
+                style: GoogleFonts.figtree(color: AppTheme.paper),
+                decoration: InputDecoration(
+                  hintText: widget.producers
+                      ? 'Поиск продюсера'
+                      : 'Поиск артиста',
+                  hintStyle: GoogleFonts.figtree(color: AppTheme.paperMuted),
+                  prefixIcon: Icon(
+                    Icons.search_rounded,
+                    color: AppTheme.paperMuted.withValues(alpha: 0.9),
+                  ),
+                  filled: true,
+                  fillColor: AppTheme.ink.withValues(alpha: 0.45),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: filtered.isEmpty
+                  ? Center(
+                      child: Text(
+                        'Ничего не найдено',
+                        style: GoogleFonts.figtree(color: AppTheme.paperMuted),
+                      ),
+                    )
+                  : ListView.builder(
+                      itemCount: filtered.length,
+                      itemBuilder: (context, index) {
+                        final name = filtered[index];
+                        return ListTile(
+                          title: Text(
+                            name,
+                            style: GoogleFonts.figtree(
+                              color: AppTheme.paper,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          onTap: () => Navigator.pop(context, name),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1710,9 +2375,7 @@ class _ArtistAllTracksScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final player = context.read<PlayerService>();
     final library = context.watch<LibraryService>();
-    final live = [
-      for (final track in tracks) library.resolveTrack(track),
-    ];
+    final live = [for (final track in tracks) library.resolveTrack(track)];
 
     return Scaffold(
       backgroundColor: AppTheme.ink,
@@ -1738,7 +2401,8 @@ class _ArtistAllTracksScreen extends StatelessWidget {
         itemBuilder: (context, index) {
           final source = tracks[index];
           final track = live[index];
-          final plays = trackPlayCounts[track.trackKey] ??
+          final plays =
+              trackPlayCounts[track.trackKey] ??
               trackPlayCounts[source.trackKey] ??
               0;
           return _PopularTrackRow(

@@ -11,14 +11,15 @@ ReleaseKind releaseKindFromTotal(int total) {
   return ReleaseKind.album;
 }
 
-/// Highest track-total tag on the release. Without that tag, the file count.
+/// Highest track-total tag on the release (not how many files are in the library).
+/// Without a valid tag → single.
 ReleaseKind releaseKindForTracks(List<Track> tracks) {
   var total = 0;
   for (final track in tracks) {
     final value = track.trackTotal;
     if (value != null && value > total) total = value;
   }
-  if (total < 1) total = tracks.length;
+  if (total < 1) return ReleaseKind.single;
   return releaseKindFromTotal(total);
 }
 
@@ -58,10 +59,9 @@ class ArtistRelease {
 /// Same album and the same album artists share one chosen cover.
 String releaseCoverKey(ArtistRelease release) {
   final album = release.title.trim().toLowerCase();
-  final owners = releaseAlbumArtists(release)
-      .map((name) => name.trim().toLowerCase())
-      .toList()
-    ..sort();
+  final owners = releaseAlbumArtists(
+    release,
+  ).map((name) => name.trim().toLowerCase()).toList()..sort();
   return '$album\u0001${owners.join('\u0002')}';
 }
 
@@ -147,9 +147,7 @@ List<ArtistRelease> buildReleases(List<Track> tracks) {
   for (final entry in byAlbum.entries) {
     final list = entry.value;
     final years = list.map((t) => t.year).whereType<int>().toList();
-    final year = years.isEmpty
-        ? null
-        : years.reduce((a, b) => a > b ? a : b);
+    final year = years.isEmpty ? null : years.reduce((a, b) => a > b ? a : b);
     String? cover;
     for (final t in list) {
       final p = t.coverPath;
@@ -239,9 +237,121 @@ ArtistReleaseGroups groupArtistReleases({
   return ArtistReleaseGroups(
     albums: own.where((release) => release.kind == ReleaseKind.album).toList(),
     eps: own.where((release) => release.kind == ReleaseKind.ep).toList(),
-    singles: own.where((release) => release.kind == ReleaseKind.single).toList(),
+    singles: own
+        .where((release) => release.kind == ReleaseKind.single)
+        .toList(),
     appearances: appearances,
   );
+}
+
+/// Whether [artistTracks] include at least one own album/EP/single
+/// (same ownership rules as [groupArtistReleases], early exit).
+bool artistHasOwnReleases({
+  required List<Track> artistTracks,
+  required Iterable<Track> libraryTracks,
+  required bool Function(String name) isThisArtist,
+  required String Function(String name) cardName,
+}) {
+  if (artistTracks.isEmpty) return false;
+
+  final byKey = <String, Track>{};
+  for (final track in artistTracks) {
+    byKey[track.trackKey] = track;
+  }
+  for (final track in libraryTracks) {
+    byKey[track.trackKey] = track;
+  }
+
+  final byAlbum = <String, List<Track>>{};
+  for (final track in byKey.values) {
+    if (track.displayAlbum.toLowerCase() == 'unknown') continue;
+    byAlbum.putIfAbsent(track.displayAlbum.toLowerCase(), () => []).add(track);
+  }
+
+  final used = <String>{};
+
+  for (final group in byAlbum.values) {
+    for (final cluster in _albumClusters(group, cardName)) {
+      final owners = _clusterOwners(cluster, cardName);
+      final mine = cluster.where((track) {
+        return track.artists.any(isThisArtist);
+      });
+      final hasMine = mine.isNotEmpty;
+      final isOwner = owners.any(isThisArtist);
+      if (!hasMine && !isOwner) continue;
+
+      if (isOwner) return true;
+
+      if (hasMine && owners.isNotEmpty) {
+        for (final track in mine) {
+          used.add(track.trackKey);
+        }
+      }
+    }
+  }
+
+  return artistTracks.any((track) => !used.contains(track.trackKey));
+}
+
+/// Lowercase card keys of artists who have at least one own release.
+///
+/// One pass over [libraryTracks] — use this for the Artists catalog filter
+/// instead of calling [artistHasOwnReleases] per card.
+Set<String> computeArtistsWithOwnReleaseKeys(
+  Iterable<Track> libraryTracks, {
+  required String Function(String name) cardName,
+}) {
+  final tracks = libraryTracks.toList(growable: false);
+  if (tracks.isEmpty) return const {};
+
+  final byAlbum = <String, List<Track>>{};
+  for (final track in tracks) {
+    if (track.displayAlbum.toLowerCase() == 'unknown') continue;
+    byAlbum.putIfAbsent(track.displayAlbum.toLowerCase(), () => []).add(track);
+  }
+
+  // artistKey → trackKeys that only count as guest appearances for them
+  final appearanceKeys = <String, Set<String>>{};
+  final own = <String>{};
+
+  for (final group in byAlbum.values) {
+    for (final cluster in _albumClusters(group, cardName)) {
+      final owners = _clusterOwners(cluster, cardName);
+      final ownerKeys = <String>{
+        for (final name in owners) name.trim().toLowerCase(),
+      }..removeWhere((k) => k.isEmpty || k == 'unknown');
+
+      for (final key in ownerKeys) {
+        own.add(key);
+      }
+
+      if (ownerKeys.isEmpty) continue;
+
+      for (final track in cluster) {
+        final seen = <String>{};
+        for (final raw in track.artists) {
+          final key = cardName(raw).trim().toLowerCase();
+          if (key.isEmpty || key == 'unknown' || !seen.add(key)) continue;
+          if (ownerKeys.contains(key)) continue;
+          appearanceKeys.putIfAbsent(key, () => {}).add(track.trackKey);
+        }
+      }
+    }
+  }
+
+  for (final track in tracks) {
+    final seen = <String>{};
+    for (final raw in track.artists) {
+      final key = cardName(raw).trim().toLowerCase();
+      if (key.isEmpty || key == 'unknown' || !seen.add(key)) continue;
+      final guestOnly = appearanceKeys[key];
+      if (guestOnly == null || !guestOnly.contains(track.trackKey)) {
+        own.add(key);
+      }
+    }
+  }
+
+  return own;
 }
 
 /// One list when every tagged track agrees on at least one album artist.
@@ -319,7 +429,9 @@ List<String> _clusterOwners(
 }
 
 Set<String> _ownerKeys(Track track, String Function(String name) cardName) {
-  return _owners(track).map((name) => cardName(name).trim().toLowerCase()).toSet();
+  return _owners(track)
+      .map((name) => cardName(name).trim().toLowerCase())
+      .toSet();
 }
 
 String _ownerCredit(
@@ -333,7 +445,9 @@ String _ownerCredit(
 
 List<String> _owners(Track track) {
   return splitArtists(track.albumArtist)
-      .where((name) => name.trim().isNotEmpty && name.toLowerCase() != 'unknown')
+      .where(
+        (name) => name.trim().isNotEmpty && name.toLowerCase() != 'unknown',
+      )
       .toList(growable: false);
 }
 
@@ -347,14 +461,19 @@ String _ownerLabel(Track track, String Function(String name) cardName) {
   return names.join(', ');
 }
 
-ArtistRelease _releaseFromTracks(List<Track> tracks, {required String? credit}) {
+ArtistRelease _releaseFromTracks(
+  List<Track> tracks, {
+  required String? credit,
+}) {
   final ordered = List<Track>.from(tracks)
     ..sort((a, b) {
       final disc = (a.discNumber ?? 1).compareTo(b.discNumber ?? 1);
       if (disc != 0) return disc;
       final number = (a.trackNumber ?? 9999).compareTo(b.trackNumber ?? 9999);
       if (number != 0) return number;
-      return a.displayTitle.toLowerCase().compareTo(b.displayTitle.toLowerCase());
+      return a.displayTitle.toLowerCase().compareTo(
+        b.displayTitle.toLowerCase(),
+      );
     });
   final years = ordered.map((t) => t.year).whereType<int>().toList();
   final year = years.isEmpty ? null : years.reduce((a, b) => a > b ? a : b);
@@ -407,16 +526,15 @@ List<ReleaseCalendarSection> buildReleaseCalendar(
 
   final releases = <ArtistRelease>[
     for (final group in named.values)
-      _releaseFromTracks(
-        group,
-        credit: _calendarOwnerLine(group, cardName),
-      ),
+      _releaseFromTracks(group, credit: _calendarOwnerLine(group, cardName)),
     for (final track in loose) _looseSingle(track, cardName),
   ];
 
   final byYear = <int?, List<ArtistRelease>>{};
   for (final release in releases) {
-    final year = (release.year != null && release.year! > 0) ? release.year : null;
+    final year = (release.year != null && release.year! > 0)
+        ? release.year
+        : null;
     byYear.putIfAbsent(year, () => []).add(release);
   }
   for (final list in byYear.values) {
@@ -440,8 +558,7 @@ List<ReleaseCalendarSection> buildReleaseCalendar(
 String _calendarOwnerKey(Track track, String Function(String name) cardName) {
   final names = _calendarOwnerNames([track], cardName).map((name) {
     return name.toLowerCase();
-  }).toList()
-    ..sort();
+  }).toList()..sort();
   return names.join('\u0002');
 }
 
@@ -471,10 +588,7 @@ List<String> _calendarOwnerNames(
   return names;
 }
 
-ArtistRelease _looseSingle(
-  Track track,
-  String Function(String name) cardName,
-) {
+ArtistRelease _looseSingle(Track track, String Function(String name) cardName) {
   final title = track.displayTitle.trim();
   final year = track.year;
   final cover = track.coverPath;
