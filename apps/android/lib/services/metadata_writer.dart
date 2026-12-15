@@ -25,6 +25,7 @@ class MetadataDraft {
     this.trackTotal,
     this.discNumber,
     this.lyrics,
+    this.verified = false,
     this.coverBytes,
     this.coverMime,
     this.removeCover = false,
@@ -44,6 +45,7 @@ class MetadataDraft {
       trackTotal: track.trackTotal,
       discNumber: track.discNumber,
       lyrics: track.lyrics,
+      verified: track.verified,
     );
   }
 
@@ -59,6 +61,9 @@ class MetadataDraft {
   int? trackTotal;
   int? discNumber;
   String? lyrics;
+
+  /// Library-only mark; not written into audio tags.
+  bool verified;
 
   /// New cover to embed (null = keep existing unless [removeCover]).
   Uint8List? coverBytes;
@@ -213,6 +218,7 @@ class MetadataWriter {
       discNumber: draft.discNumber,
       lyrics: (lyrics == null || lyrics.isEmpty) ? null : lyrics,
       coverPath: coverPath,
+      verified: draft.verified,
     );
   }
 
@@ -476,6 +482,7 @@ class MetadataWriter {
       discNumber: discNumber,
       lyrics: (lyrics == null || lyrics.isEmpty) ? null : lyrics,
       coverPath: coverPath,
+      verified: draft.verified,
     );
   }
 
@@ -619,6 +626,42 @@ List<Picture> _picturesOf(Object tag) {
     Mp4Metadata meta => meta.picture == null ? <Picture>[] : [meta.picture!],
     _ => const <Picture>[],
   };
+}
+
+/// Album artist from the file tag.
+///
+/// `readMetadata()` for MP3 maps TPE2 into [AudioMetadata.artist] and leaves
+/// [AudioMetadata.albumArtist] null — read TPE2 / ALBUMARTIST directly.
+String? readFileAlbumArtist(String path) {
+  try {
+    final tag = readAllMetadata(File(path), getImage: false);
+    return switch (tag) {
+      Mp3Metadata meta => storedPeople(meta.bandOrOrchestra),
+      VorbisMetadata meta => storedPeople(_firstNonEmpty(meta.albumArtist)),
+      ApeMetadata meta => storedPeople(meta.albumArtist),
+      _ => null,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Track artist (TPE1 / ARTIST), not album artist.
+/// Returns null when the lead artist frame is missing so callers can fall back.
+String? readFileLeadArtist(String path) {
+  try {
+    final tag = readAllMetadata(File(path), getImage: false);
+    return switch (tag) {
+      Mp3Metadata meta => storedPeople(
+        meta.leadPerformer ?? meta.originalArtist,
+      ),
+      VorbisMetadata meta => storedPeople(_firstNonEmpty(meta.artist)),
+      ApeMetadata meta => storedPeople(meta.artist),
+      _ => null,
+    };
+  } catch (_) {
+    return null;
+  }
 }
 
 /// Note stored as an ID3 `TXXX:NOTE` frame or a Vorbis `NOTE` tag.

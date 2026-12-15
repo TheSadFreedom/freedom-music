@@ -10,11 +10,13 @@ import 'data/app_paths.dart';
 import 'data/database.dart';
 import 'navigation/app_navigator.dart';
 import 'screens/shell.dart';
+import 'services/action_log.dart';
 import 'services/audio_handler.dart';
 import 'services/library_service.dart';
 import 'services/player_service.dart';
 import 'services/settings_service.dart';
 import 'services/storage_access.dart';
+import 'src/rust/frb_generated.dart';
 import 'sync/sync_service.dart';
 import 'theme/app_theme.dart';
 import 'widgets/app_player_layer.dart';
@@ -22,6 +24,7 @@ import 'widgets/startup_splash.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await RustLib.init();
   MediaKit.ensureInitialized();
 
   final images = PaintingBinding.instance.imageCache;
@@ -32,7 +35,7 @@ Future<void> main() async {
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: Brightness.light,
-      systemNavigationBarColor: Color(0xFF0E0E0C),
+      systemNavigationBarColor: Color(0xFF0A0A0A),
       systemNavigationBarIconBrightness: Brightness.light,
     ),
   );
@@ -79,6 +82,7 @@ class _BootAppState extends State<_BootApp> {
     try {
       final settings = await SettingsService.create();
       final paths = await AppPaths.resolve();
+      await ActionLog.init(paths);
       final db = await AppDatabase.open(paths);
       final sync = SyncService(db: db, settings: settings);
       final library = LibraryService(
